@@ -177,6 +177,7 @@ details summary{cursor:pointer;color:var(--accent);font-size:.88rem}
 .savebox{display:flex;flex-direction:column;gap:8px}
 .plan{font-size:.92rem;line-height:1.7}
 .plan b{font-family:var(--font-num)}
+.proj td.projmore{text-align:center;padding:10px 4px;white-space:normal}
 .proj{width:100%;border-collapse:collapse;font-size:.84rem;font-family:var(--font-num)}
 .proj th,.proj td{padding:5px 8px;text-align:right;border-top:1px dashed var(--line);white-space:nowrap}
 .proj th:first-child,.proj td:first-child{text-align:left}
@@ -1581,7 +1582,9 @@ function projection(){
     // this month: only fixed costs whose payday is still ahead (no payday set = already paid)
     const fixed = cur ? fixedOn(y, m).filter(f => f.ymd >= todayYmd).reduce((a, f) => a + f.cost, 0) : fixFor(k);
     bal += inflow - outEv - fixed;
-    out.push({k, y, m, inflow, outEv, fixed, bal, assumed});
+    // a later month with no pay entered (no shifts, no amount, no 収入見込み): its balance would only be a guess
+    const noPay = !cur && !assumed && !mi.rows.some(r => r.used || r.confirmed) && !mi.othersTotal;
+    out.push({k, y, m, inflow, outEv, fixed, bal, assumed, noPay});
   }
   return out;
 }
@@ -2432,19 +2435,24 @@ function savingHtml(x){
     <div class="small muted">今の口座残高と、いつまでにいくら貯めたいかを入れると、毎月貯めるべき額と自由に使えるお金を計算します。</div>${inputs}</section>`;
   const k = `${S.y}-${pad(S.m)}`, inPlan = k >= todayKey && k <= p.gm;
   const free = x.income - x.fixed - x.save - x.wish;
-  const proj = projection(), endRow = proj.find(r => r.k === p.gm) || proj[proj.length - 1];
+  const projAll = projection(), cut = projAll.findIndex(r => r.noPay), proj = cut > 0 ? projAll.slice(0, cut) : projAll;
+  const ymLabel = r => { const [ly, lm] = startDay() > 15 ? addMonths(r.y, r.m, 1) : [r.y, r.m]; return `${ly !== now.y ? ly + "/" : ""}${lm}月`; };
+  const goalRow = proj.find(r => r.k === p.gm), endRow = goalRow || (cut > 0 ? null : proj[proj.length - 1]), lastRow = proj[proj.length - 1];
   const gap = endRow ? endRow.bal - p.goal : 0;
   const pct = Math.min(100, p.bal / p.goal * 100);
   return `<section class="block savebox">
     <div class="blockhead"><span class="small muted">残高 / 目標</span><span class="num">${yen(p.bal)} / ${yen(p.goal)}</span></div>
     <div class="meter ${p.bal >= p.goal ? "" : ""}"><span style="width:${pct.toFixed(1)}%"></span></div>
     <div class="plan">${p.need ? `目標まであと <b>${yen(p.need)}</b>。${Number(p.gm.slice(5))}月まで${p.left}か月なので、<b>毎月 ${yen(p.perMonth)}</b> 貯めれば届きます。` : `目標額に届いています。`}
-      ${inPlan ? `<br>${mName()}に自由に使えるお金は 使えるお金 ${yen(x.income)} − 固定費 ${yen(x.fixed)} − 貯金 ${yen(x.save)}${x.wish ? ` − ほしいもの ${yen(x.wish)}` : ""} = <b>${yen(free)}</b>。行事 ${yen(x.evTotal)} を引くと <b style="color:var(${x.left < 0 ? "--bad" : "--good"})">${yen(x.left)}</b> です。` : ""}
-      ${endRow ? `<br>今の予定どおりだと、${Number(endRow.k.slice(5))}月末の残高は約 <b>${yen(endRow.bal)}</b>（目標まで${gap >= 0 ? `<b style="color:var(--good)">${yen(gap)} 余裕</b>` : `<b style="color:var(--bad)">${yen(-gap)} 足りない</b>`}）。` : ""}</div>
+      ${inPlan && !payEntered(x) ? `<br>${mName()}に使う給料がまだ入っていないので、自由に使えるお金はまだ出していません。` : ""}
+      ${inPlan && payEntered(x) ? `<br>${mName()}に自由に使えるお金は 使えるお金 ${yen(x.income)} − 固定費 ${yen(x.fixed)} − 貯金 ${yen(x.save)}${x.wish ? ` − ほしいもの ${yen(x.wish)}` : ""} = <b>${yen(free)}</b>。行事 ${yen(x.evTotal)} を引くと <b style="color:var(${x.left < 0 ? "--bad" : "--good"})">${yen(x.left)}</b> です。` : ""}
+      ${endRow ? `<br>今の予定どおりだと、${ymLabel(endRow)}末の残高は約 <b>${yen(endRow.bal)}</b>（目標まで${gap >= 0 ? `<b style="color:var(--good)">${yen(gap)} 余裕</b>` : `<b style="color:var(--bad)">${yen(-gap)} 足りない</b>`}）。`
+        : lastRow ? `<br>給料が分かっているのは${ymLabel(lastRow)}までで、その月末の残高は約 <b>${yen(lastRow.bal)}</b>。${ymLabel(projAll[cut])}からは給料が入っていないので、目標の月の残高はまだ出せません。` : ""}</div>
     <div class="tablewrap"><table class="proj"><thead><tr><th>月</th><th>入る</th><th>出る</th><th>月末の残高</th></tr></thead><tbody>
-      ${proj.map(r => `<tr><td>${r.y !== now.y ? r.y + "/" : ""}${mName(r.y, r.m)}${r.k === todayKey ? "（今日以降）" : ""}</td><td>+${yen(r.inflow)}${r.assumed ? "*" : ""}</td><td>−${yen(r.outEv + r.fixed)}</td><td class="${r.bal < 0 ? "neg" : ""}">${yen(r.bal)}</td></tr>`).join("")}
+      ${proj.map(r => `<tr><td>${ymLabel(r)}${r.k === todayKey ? "（今日以降）" : ""}</td><td>+${yen(r.inflow)}${r.assumed ? "*" : ""}</td><td>−${yen(r.outEv + r.fixed)}</td><td class="${r.bal < 0 ? "neg" : ""}">${yen(r.bal)}</td></tr>`).join("")}
+      ${cut > 0 ? `<tr><td colspan="4" class="small muted projmore">${ymLabel(projAll[cut])}から先は給料が未入力なので出していません</td></tr>` : ""}
     </tbody></table></div>
-    <div class="small muted">今後の振込（確定額かシフトの見込み）から、行事と固定費を引いて計算しています。今月分は今日より後の振込・行事・固定費（支払日を決めたもの）だけを数えています。まだ予算を入れていない行事は0円として扱います。${num(st.assumeIncome) ? `* はシフトも確定額もまだない月で、収入見込み ${yen(st.assumeIncome)} を使っています。` : "先の月はシフトを入れるまで収入0円になるので、下の「収入見込み」を入れると現実に近くなります。"}</div>
+    <div class="small muted">今後の振込（確定額かシフトの見込み）から、行事と固定費を引いて計算しています。今月分は今日より後の振込・行事・固定費（支払日を決めたもの）だけを数えています。まだ予算を入れていない行事は0円として扱います。${num(st.assumeIncome) ? `* はシフトも確定額もまだない月で、収入見込み ${yen(st.assumeIncome)} を使っています。` : "給料（シフトか金額）が入っていない月は、収入0円の計算になってしまうので表に出していません。先の月まで見たいときは、下の「まだ入力のない月の収入見込み」を入れてください。"}</div>
     <details ${dirty ? "open" : ""}><summary>残高・目標を変える</summary>${inputs}</details>
   </section>`;
 }
