@@ -520,6 +520,7 @@ details.more section.block{padding:0;background:none}
 #scanPanel .scansplit{color:var(--accent)}
 .scansplit{width:100%;margin-top:4px;min-height:48px;border:1px dashed var(--accent);border-radius:12px;color:var(--accent);font-weight:900}
 .scanpick .scn{display:flex;flex-direction:column;align-items:flex-end;min-width:0;gap:2px;overflow:hidden}.scanpick .scn em{font-style:normal;font-weight:900;color:var(--ink);font-size:13px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.legend.nextpay{flex-direction:column;align-items:flex-start;gap:4px;margin-top:6px;font-size:.85rem;color:var(--ink)}.legend.nextpay b{font-family:var(--font-num)}
 .day .evpre{font-size:10px;font-weight:900;line-height:1;height:10px;color:var(--muted)}
 .day .evspan{display:block;height:4px;border-radius:99px;background:color-mix(in srgb,var(--pop) 45%,transparent);margin-top:auto}
 .evs-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.evs-foot button{min-height:46px;padding:0 16px}
@@ -2699,7 +2700,14 @@ function viewShifts(){
     ${fj && fj.payType === "fixed" ? `<div class="small muted">1回あたり固定の${jobWord()}は、時刻を入れなくても金額に反映されます。</div>` : ""}
     ${fj && fj.payType === "salary" ? `<div class="small muted">月給の${jobWord()}は、残業した日だけ入れればOKです。月給そのものは毎月自動で入ります。</div>` : ""}` :
     `<div class="empty">${jobWord()}がありません。<button data-goto="settings">設定で${jobWord()}を追加</button></div>`;
-  const perJob = jobs.map(j => { const xs = list.filter(s => s.job.id === j.id); return `<span><span class="jdot" style="--jc:${jColor(j.id)}"></span>${esc(j.name)}${xs.length ? ` ${xs.length}回・${yen(xs.reduce((a, s) => a + s.pay, 0))}` : ""}</span>`; }).join("");
+  // per job: the pay this work goes into (by the job's own cutoff, not by this calendar's range)
+  const base = inRange(todayYmd, pr) ? todayYmd : pr.end, [by0, bm0, bd0] = base.split("-").map(Number), allSh = allShifts();
+  const perJob = jobs.map(j => {
+    const dot = `<span class="jdot" style="--jc:${jColor(j.id)}"></span>${esc(j.name)}`;
+    if (freqOf(j) !== "monthly") return `<span>${dot}</span>`;
+    const pd = payday({y: by0, m: bm0, d: bd0}, j), r = monthIncome(...pd.key.split("-").map(Number), allSh).rows.find(x => x.job.id === j.id);
+    return `<span>${dot} ${pd.m}/${pd.d}に <b>${yen(r ? r.used : 0)}</b>${r && r.confirmed ? "" : "（見込み）"}</span>`;
+  }).join("");
   const isToday = S.sel === todayYmd, formOpen = !!(S.formOpen || f.editId || multi);
   return `
   ${S.settings.intl ? (() => { const pr = periodRange(S.y, S.m), b = intlMaxWeek(pr.start, pr.end);
@@ -2710,7 +2718,7 @@ function viewShifts(){
     ${list.length < 3 && jobs.length ? `<div class="calhint">① 働く日をタップ　② 「＋ この日にシフトを追加」</div>` : ""}
     <div class="cal">${cells}</div>
     ${periodCtl("shifts")}
-    ${jobs.length > 1 ? `<div class="legend" style="justify-content:center">${perJob}</div>` : ""}
+    ${jobs.length ? `<div class="legend nextpay"><span class="small muted">このまま働くと入る給料</span>${perJob}</div>` : ""}
   </section>
   ${incSheetHtml()}
   <section class="block focus" id="dayPanel">
