@@ -564,6 +564,7 @@ html,body{overflow-x:hidden}
 .fixmore{grid-column:1 / -1}.fixmore summary{font-size:13px;color:var(--accent);font-weight:700;cursor:pointer;padding:4px 0}
 .evitem .evipay{grid-column:1 / -1;display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;align-items:center;font-size:12px;color:var(--muted);margin:-2px 0 6px}
 .evipay input{min-height:38px!important;font-size:14px}.evipay span{grid-column:1 / -1;font-size:11px}
+button.ghost.spplbtn{align-self:flex-start;color:var(--accent);font-weight:900;padding-left:0}
 .sppl{display:flex;flex-direction:column;gap:6px}.spplc{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}.spplc .wchip{white-space:nowrap;flex:none}
 .splinked{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;background:var(--tint);font-size:14px;font-weight:700}.splinked span{flex:1}
 .paycard{font-size:14px;color:var(--ink);gap:10px}.paycard input{width:22px;height:22px}.cardlim{margin-top:-6px}
@@ -1304,7 +1305,7 @@ function spSheetHtml(){
   const v = ed.v;
   return `<div class="evsheet" data-sp="backdrop"><div class="evpanel" role="dialog" aria-modal="true" aria-label="使ったお金">
     <div class="evs-h"><h2>${ed.id ? "使ったお金を直す" : "使ったお金を記録"}</h2><button type="button" class="ghost" data-sp="close" aria-label="閉じる">✕</button></div>
-    ${!ed.id && !ed.link ? (ps => ps.length ? `<div class="sppl"><span class="small muted">予定していた出費を払った</span><div class="spplc">${ps.map(e => `<button type="button" class="wchip" data-splink="${esc(e.id)}">${md(e.ymd)} ${esc(e.title)} ${yen(evCost(e.doc))}</button>`).join("")}</div></div>` : "")(plannedToPay()) : ""}
+    ${!ed.id && !ed.link ? (ps => !ps.length ? "" : !ed.pick ? `<button type="button" class="ghost spplbtn" data-sppick>予定から選ぶ ›</button>` : `<div class="sppl"><span class="small muted">払った予定を選んでください</span><div class="spplc">${ps.map(e => `<button type="button" class="wchip" data-splink="${esc(e.id)}">${md(e.ymd)} ${esc(e.title)} ${yen(evCost(e.doc))}</button>`).join("")}</div></div>`)(plannedToPay()) : ""}
     ${ed.link ? `<div class="splinked"><span>「${esc(ed.link.title)}」（${md(ed.link.ymd)}の予定）の支払いとして記録します</span><button type="button" class="ghost" data-splink="" aria-label="予定から外す">✕</button></div>` : ""}
     <label class="f">いくら使った？<input id="sp-amount" data-spf="amount" type="text" inputmode="decimal" placeholder="円" value="${esc(v.amount)}" class="spamount"></label>
     ${scanBtn("sp-amount", "レシート・明細から読み取る（写真・PDF・HTML）")}
@@ -1326,10 +1327,11 @@ document.addEventListener("input", e => {
 document.addEventListener("click", e => {
   const o = e.target.closest("[data-spedit]");
   if (o){ e.stopPropagation(); openSpent(o.dataset.spedit); return; }
+  if (e.target.closest("[data-sppick]") && S.spEdit){ e.stopPropagation(); S.spEdit.pick = true; render(); return; }
   const lk = e.target.closest("[data-splink]");
   if (lk && S.spEdit){
     e.stopPropagation(); const id = lk.dataset.splink, ed = S.spEdit;
-    if (!id){ ed.link = null; ed.v.amount = ""; ed.v.memo = ""; render(); return; }
+    if (!id){ ed.link = null; ed.pick = false; ed.v.amount = ""; ed.v.memo = ""; render(); return; }
     const ev = plannedToPay().find(x => x.id === id); if (!ev) return;
     ed.link = {id, title: ev.title, ymd: ev.ymd, kind: ev.rec ? "rec" : ev.cal ? "cal" : "manual"};
     ed.v.amount = String(evCost(ev.doc)); ed.v.memo = ev.title; if (ev.doc.card) ed.v.card = true;
