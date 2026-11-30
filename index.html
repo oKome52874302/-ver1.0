@@ -520,6 +520,7 @@ details.more section.block{padding:0;background:none}
 #scanPanel .scansplit{color:var(--accent)}
 .scansplit{width:100%;margin-top:4px;min-height:48px;border:1px dashed var(--accent);border-radius:12px;color:var(--accent);font-weight:900}
 .scanpick .scn{display:flex;flex-direction:column;align-items:flex-end;min-width:0;gap:2px;overflow:hidden}.scanpick .scn em{font-style:normal;font-weight:900;color:var(--ink);font-size:13px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.day .evpre{font-size:10px;font-weight:900;line-height:1;height:10px;color:var(--muted)}
 .day .evspan{display:block;height:4px;border-radius:99px;background:color-mix(in srgb,var(--pop) 45%,transparent);margin-top:auto}
 .evs-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.evs-foot button{min-height:46px;padding:0 16px}
 .evs-review{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:14px;overflow:hidden}
@@ -563,6 +564,8 @@ html,body{overflow-x:hidden}
 .fixmore{grid-column:1 / -1}.fixmore summary{font-size:13px;color:var(--accent);font-weight:700;cursor:pointer;padding:4px 0}
 .evitem .evipay{grid-column:1 / -1;display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;align-items:center;font-size:12px;color:var(--muted);margin:-2px 0 6px}
 .evipay input{min-height:38px!important;font-size:14px}.evipay span{grid-column:1 / -1;font-size:11px}
+.sppl{display:flex;flex-direction:column;gap:6px}.spplc{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}.spplc .wchip{white-space:nowrap;flex:none}
+.splinked{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;background:var(--tint);font-size:14px;font-weight:700}.splinked span{flex:1}
 .paycard{font-size:14px;color:var(--ink);gap:10px}.paycard input{width:22px;height:22px}.cardlim{margin-top:-6px}
 .pill.pillsub{background:none;border:1px dashed var(--line);font-weight:700;color:var(--muted)}
 .ld.anyday b{font-size:13px}.ld.anyday span{font-size:10px}
@@ -1281,6 +1284,16 @@ function eventList(y, m){
 const SPENT_CATS = [["food", "食費", "🍙"], ["cafe", "カフェ・おやつ", "☕"], ["fun", "遊び", "🎮"], ["shop", "買い物", "🛍"], ["move", "交通", "🚃"], ["other", "その他", "・"]];
 const spentCat = id => SPENT_CATS.find(c => c[0] === id) || SPENT_CATS[SPENT_CATS.length - 1];
 const isSpent = e => !!(e && (e.doc ? e.doc.spent : e.spent));
+/* budgets not paid yet, nearest first: 「使った」 can record one of these as paid */
+function plannedToPay(){
+  const out = [], seen = new Set();
+  for (const off of [0, 1, -1]) for (const e of eventList(...addMonths(...todayKey.split("-").map(Number), off))){
+    if (seen.has(e.id) || isSpent(e) || (e.rec && e.rec.id === "card") || hasVal(e.doc.actual) || !evCost(e.doc)) continue;
+    seen.add(e.id); out.push(e);
+  }
+  const dist = e => Math.abs(Date.parse(e.ymd + "T00:00:00Z") - Date.parse(todayYmd + "T00:00:00Z"));
+  return out.sort((a, b) => dist(a) - dist(b)).slice(0, 6).sort((a, b) => a.ymd.localeCompare(b.ymd));
+}
 function openSpent(id){
   const d = id ? S.events[id] : null;
   S.spEdit = {id: id || null, v: d ? {amount: d.actual ?? "", cat: d.cat || "other", ymd: d.ymd, memo: d.memo || "", card: !!d.card} : {amount: "", cat: "", ymd: inPeriod(todayYmd, S.y, S.m) ? todayYmd : periodRange(S.y, S.m).start, memo: ""}};
@@ -1291,12 +1304,14 @@ function spSheetHtml(){
   const v = ed.v;
   return `<div class="evsheet" data-sp="backdrop"><div class="evpanel" role="dialog" aria-modal="true" aria-label="使ったお金">
     <div class="evs-h"><h2>${ed.id ? "使ったお金を直す" : "使ったお金を記録"}</h2><button type="button" class="ghost" data-sp="close" aria-label="閉じる">✕</button></div>
+    ${!ed.id && !ed.link ? (ps => ps.length ? `<div class="sppl"><span class="small muted">予定していた出費を払った</span><div class="spplc">${ps.map(e => `<button type="button" class="wchip" data-splink="${esc(e.id)}">${md(e.ymd)} ${esc(e.title)} ${yen(evCost(e.doc))}</button>`).join("")}</div></div>` : "")(plannedToPay()) : ""}
+    ${ed.link ? `<div class="splinked"><span>「${esc(ed.link.title)}」（${md(ed.link.ymd)}の予定）の支払いとして記録します</span><button type="button" class="ghost" data-splink="" aria-label="予定から外す">✕</button></div>` : ""}
     <label class="f">いくら使った？<input id="sp-amount" data-spf="amount" type="text" inputmode="decimal" placeholder="円" value="${esc(v.amount)}" class="spamount"></label>
     ${scanBtn("sp-amount", "レシート・明細から読み取る（写真・PDF・HTML）")}
-    <div class="spcats" role="group" aria-label="分類">${SPENT_CATS.map(([id, n, ic]) => `<button type="button" class="wchip" data-spcat="${id}" aria-pressed="${v.cat === id}">${ic} ${n}</button>`).join("")}</div>
+    <div class="spcats" role="group" aria-label="分類" ${ed.link ? "hidden" : ""}>${SPENT_CATS.map(([id, n, ic]) => `<button type="button" class="wchip" data-spcat="${id}" aria-pressed="${v.cat === id}">${ic} ${n}</button>`).join("")}</div>
     <div class="evs-grid">
       <label class="f">日付<input id="sp-ymd" data-spf="ymd" type="date" value="${esc(v.ymd)}"></label>
-      <label class="f">メモ（任意）<input id="sp-memo" data-spf="memo" type="text" placeholder="例：コンビニ" value="${esc(v.memo)}" autocomplete="off"></label>
+      ${ed.link ? "" : `<label class="f">メモ（任意）<input id="sp-memo" data-spf="memo" type="text" placeholder="例：コンビニ" value="${esc(v.memo)}" autocomplete="off"></label>`}
     </div>
     <label class="inline paycard"><input type="checkbox" id="sp-card" data-spf="card" ${v.card ? "checked" : ""}> カードで払った</label>
     ${cardLimitLine() ? `<div class="small muted cardlim">${cardLimitLine()}</div>` : ""}
@@ -1311,6 +1326,15 @@ document.addEventListener("input", e => {
 document.addEventListener("click", e => {
   const o = e.target.closest("[data-spedit]");
   if (o){ e.stopPropagation(); openSpent(o.dataset.spedit); return; }
+  const lk = e.target.closest("[data-splink]");
+  if (lk && S.spEdit){
+    e.stopPropagation(); const id = lk.dataset.splink, ed = S.spEdit;
+    if (!id){ ed.link = null; ed.v.amount = ""; ed.v.memo = ""; render(); return; }
+    const ev = plannedToPay().find(x => x.id === id); if (!ev) return;
+    ed.link = {id, title: ev.title, ymd: ev.ymd, kind: ev.rec ? "rec" : ev.cal ? "cal" : "manual"};
+    ed.v.amount = String(evCost(ev.doc)); ed.v.memo = ev.title; if (ev.doc.card) ed.v.card = true;
+    render(); setTimeout(() => { const el = document.getElementById("sp-amount"); if (el){ el.focus(); el.select(); } }, 30); return;
+  }
   const c = e.target.closest("[data-spcat]");
   if (c && S.spEdit){ e.stopPropagation(); S.spEdit.v.cat = c.dataset.spcat; document.querySelectorAll("[data-spcat]").forEach(b => b.setAttribute("aria-pressed", String(b === c))); return; }
   const b = e.target.closest("[data-sp]"); if (!b || !S.spEdit) return;
@@ -1325,8 +1349,20 @@ document.addEventListener("click", e => {
   if (a === "save"){
     const v = ed.v;
     if (badNum(v.amount) || !num(v.amount)){ toast("金額を入れてください", "warn"); return; }
-    if (!v.cat){ toast("分類を選んでください", "warn"); return; }
+    if (!v.cat && !ed.link){ toast("分類を選んでください", "warn"); return; }
     if (!v.ymd){ toast("日付を選んでください", "warn"); return; }
+    if (ed.link){
+      // the planned budget gets its actual amount; paid on another day (前払いなど) → it moves to that day
+      const L = ed.link, cur = Object.assign({}, S.events[L.id] || {});
+      if (L.kind === "cal"){ cur.title = L.title; cur.ymd = L.ymd; cur.included = true; }
+      if (L.kind === "rec"){ cur.title = L.title; cur.ymd = L.ymd; cur.recurring = true; }
+      cur.actual = num(v.amount); cur.card = !!v.card;
+      if (L.kind === "manual") cur.payYmd = v.ymd && v.ymd !== L.ymd ? v.ymd : "";
+      S.spEdit = null;
+      if (v.card && ensureCard()) putSettings(false);
+      putDoc("events", L.id, cur, `「${esc(L.title)}」を ${yen(num(v.amount))} で精算しました${L.kind === "manual" && cur.payYmd ? `（${md(cur.payYmd)}に支払い）` : ""}`);
+      return;
+    }
     const cat = spentCat(v.cat), id = ed.id || "sp" + Date.now().toString(36);
     S.spEdit = null;
     if (v.card && ensureCard()){ putSettings(false); setTimeout(() => toast("カードを登録しました（月末締め・翌月27日引き落とし）。設定の「残高・出費」で変えられます"), 2600); }
@@ -2691,7 +2727,7 @@ const spanText = e => { const n = evDays(Object.assign({ymd: e.ymd}, e.doc)), c 
 function evRow(e, rj){
   const isB = e.rec && e.rec.id === "card", bm = billMode();
   const [k, l] = isB && !hasVal(e.doc.budget) && !hasVal(e.doc.actual) ? ["", cardKnown(e) ? `記録したカード利用 ${yen(cardKnown(e))}` : "記録したカード利用から計算"] : evStatus(e.doc), c = isB && bm ? Math.max(evCost(e.doc), cardKnown(e)) : evCost(e.doc);
-  const span = [spanText(e), e.doc.payYmd ? `${md(e.doc.payYmd)}に支払い${e.doc.payYmd <= todayYmd ? "済み" : ""}` : "", e.doc.card && !e.rec ? (bm ? `カード払い（${md(cardBillDay(payOf(e)))}の引き落としで数えます）` : "カード払い") : ""].filter(Boolean).join(" ・ ");
+  const span = [spanText(e), e.doc.payYmd ? `${md(e.ymd)}の予定・${md(e.doc.payYmd)}に支払い${e.doc.payYmd <= todayYmd ? "済み" : ""}` : "", e.doc.card && !e.rec ? (bm ? `カード払い（${md(cardBillDay(payOf(e)))}の引き落としで数えます）` : "カード払い") : ""].filter(Boolean).join(" ・ ");
   const sub = k === "warn" ? `<span class="warn">金額を入力してください</span>`
     : hasVal(e.doc.actual) && hasVal(e.doc.budget)
       ? `<span>予算 ${yen(num(e.doc.budget))} ・ ${k === "bad" ? `<b class="bad">${yen(num(e.doc.actual) - num(e.doc.budget))} オーバー</b>` : num(e.doc.budget) > num(e.doc.actual) ? `${yen(num(e.doc.budget) - num(e.doc.actual))} 浮いた` : "ぴったり"}</span>`
@@ -3206,25 +3242,30 @@ function viewEventsSpend(){
   }).join("");
   const ahead = singles.filter(e => !settled(e)), done = singles.filter(settled);
   // calendar: which days have spending, and the selected day's list
-  const byDay = {}, fixDay = {}, cr = calRange("events"), seen = new Set();
+  const byDay = {}, fixDay = {}, preDay = {}, cr = calRange("events"), seen = new Set();
   for (const off of [-1, 0, 1]){
     const [py, pm] = addMonths(S.y, S.m, off);
-    for (const e of (off ? eventList(py, pm) : evs)) if (!e.anyDay && inRange(e.ymd, cr) && !seen.has(e.id)){ seen.add(e.id); (byDay[e.ymd] = byDay[e.ymd] || []).push(e); }
+    for (const e of (off ? eventList(py, pm) : evs)) if (!e.anyDay && !seen.has(e.id)){
+      const pd = payOf(e);
+      if (inRange(pd, cr)){ seen.add(e.id); (byDay[pd] = byDay[pd] || []).push(e); }
+      if (pd !== e.ymd && inRange(e.ymd, cr)){ seen.add(e.id); (preDay[e.ymd] = preDay[e.ymd] || []).push(e); }
+    }
     for (const f of fixedOn(py, pm)) if (inRange(f.ymd, cr)) (fixDay[f.ymd] = fixDay[f.ymd] || []).push(f);
   }
   const spanDay = {};
-  for (const list of Object.values(byDay)) for (const e of list) if (evDays(Object.assign({ymd: e.ymd}, e.doc)) > 1)
+  for (const list of Object.values(byDay).concat(Object.values(preDay))) for (const e of list) if (evDays(Object.assign({ymd: e.ymd}, e.doc)) > 1)
     for (let t = Date.parse(e.ymd + "T00:00:00Z") + 864e5, last = Date.parse(e.doc.endYmd + "T00:00:00Z"); t <= last; t += 864e5){ const k = new Date(t).toISOString().slice(0, 10); (spanDay[k] = spanDay[k] || []).push(e); }
   if (!inRange(S.evSel, cr)) S.evSel = inRange(todayYmd, cr) ? todayYmd : cr.start;
   const cal = calGrid("data-evday", S.evSel, key => {
     const es = byDay[key] || [], fs = fixDay[key] || [], c = es.reduce((a, e) => a + evCost(e.doc), 0) + fs.reduce((a, f) => a + f.cost, 0) - cardOverlap(es);
-    return {html: (es.length || fs.length ? `<span class="evamt">${c ? shortYen(c) : "●"}</span>` : `<span class="evamt"></span>`) + ((spanDay[key] || []).length || es.some(e => evDays(Object.assign({ymd: e.ymd}, e.doc)) > 1) ? `<span class="evspan" aria-hidden="true"></span>` : ""), label: es.length || fs.length ? `、出費${es.length + fs.length}件 ${yen(c)}` : ""};
+    return {html: (es.length || fs.length ? `<span class="evamt">${c ? shortYen(c) : "●"}</span>` : `<span class="evamt"></span>`) + ((spanDay[key] || []).length || es.concat(preDay[key] || []).some(e => evDays(Object.assign({ymd: e.ymd}, e.doc)) > 1) ? `<span class="evspan" aria-hidden="true"></span>` : "") + (!es.length && !fs.length && (preDay[key] || []).length ? `<span class="evpre">済</span>` : ""), label: es.length || fs.length ? `、出費${es.length + fs.length}件 ${yen(c)}` : ""};
   }, cr);
   const selEvs = byDay[S.evSel] || [], selFix = fixDay[S.evSel] || [];
   const anyEvs = evs.filter(e => e.anyDay && !isSpent(e));
   const calCard = `<section class="block evcal">${cal}${periodCtl("events")}
     <div class="evday"><div class="sec-h"><h2>${md(S.evSel)}（${DOW[new Date(S.evSel + "T00:00:00Z").getUTCDay()]}）${selEvs.length || selFix.length ? ` ${yen(selEvs.reduce((a, e) => a + evCost(e.doc), 0) + selFix.reduce((a, f) => a + f.cost, 0) - cardOverlap(selEvs))}` : ""}</h2><button type="button" class="small-btn" data-evadd="1" data-evymd="${S.evSel}">＋ この日に追加</button></div>
-      ${selEvs.length || selFix.length ? `<div class="list">${selFix.map(fixRowHtml).join("")}${selEvs.map(e => isSpent(e) ? spentRow(e) : evRow(e, rj)).join("")}</div>` : (spanDay[S.evSel] || []).length ? "" : `<span class="small muted">この日の行事はありません</span>`}
+      ${selEvs.length || selFix.length ? `<div class="list">${selFix.map(fixRowHtml).join("")}${selEvs.map(e => isSpent(e) ? spentRow(e) : evRow(e, rj)).join("")}</div>` : (spanDay[S.evSel] || []).length || (preDay[S.evSel] || []).length ? "" : `<span class="small muted">この日の行事はありません</span>`}
+      ${(preDay[S.evSel] || []).length ? `<div class="small muted">この日の予定（前払い済み・払った日に数えています）</div><div class="list">${preDay[S.evSel].map(e => evRow(e, rj)).join("")}</div>` : ""}
       ${(spanDay[S.evSel] || []).length ? `<div class="small muted">続いている予算（はじまりの日に数えています）</div><div class="list">${spanDay[S.evSel].map(e => evRow(e, rj)).join("")}</div>` : ""}</div></section>`;
   const doneTotal = done.reduce((a, e) => a + evCost(e.doc), 0);
   return `
