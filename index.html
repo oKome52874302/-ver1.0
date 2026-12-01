@@ -796,7 +796,30 @@ function markJobDirty(){
   const bar = document.querySelector("[data-jobbar]");
   if (bar){ bar.querySelector("[data-jobdirty]").hidden = false; bar.querySelectorAll("button").forEach(b => b.disabled = false); }
 }
-function loadLocal(){ try { const o = JSON.parse(localStorage.getItem(LS) || "null"); if (o){ S.settings = Object.assign(clone(DEFAULTS), o.settings||{}); S.shifts = o.shifts||{}; S.events = o.events||{}; S.income = o.income||{}; S.ach = o.ach||{}; } } catch(e){} migrateWalls(); migrateRates(); }
+function loadLocal(){ try { const o = JSON.parse(localStorage.getItem(LS) || "null"); if (o){ S.settings = Object.assign(clone(DEFAULTS), o.settings||{}); S.shifts = o.shifts||{}; S.events = o.events||{}; S.income = o.income||{}; S.ach = o.ach||{}; } } catch(e){} migrateWalls(); migrateRates(); migratePayKeys(); }
+// confirmed pay amounts used to be filed under the period containing the payday; move them to the payday's calendar month
+function migratePayKeys(){
+  const st = S.settings;
+  if (num(st.payKeyV) >= 2) return;
+  st.payKeyV = 2;
+  if (startDay() === 1) return;
+  const oldKey = a => { const q = a.moved && a.from ? a.from : a; return periodKeyOf(q.y, q.m, q.d); };
+  const moves = [];
+  for (const j of st.jobs || []){
+    for (const [k, doc] of Object.entries(S.income || {})){
+      if (!doc || !doc.jobs || !(j.id in doc.jobs) || !/^\d{4}-\d{2}$/.test(k)) continue;
+      const r = periodRange(...k.split("-").map(Number)), t0 = Date.UTC(...r.start.split("-").map((v, i) => Number(v) - (i === 1 ? 1 : 0)));
+      for (let d = -75; d <= 45; d++){
+        const x = new Date(t0 + d * 864e5), q = payday({y: x.getUTCFullYear(), m: x.getUTCMonth() + 1, d: x.getUTCDate()}, j);
+        if (oldKey(q) === k){ if (q.key !== k) moves.push({id: j.id, from: k, to: q.key, v: doc.jobs[j.id]}); break; }
+      }
+    }
+  }
+  if (!moves.length) return;
+  for (const mv of moves){ const d = S.income[mv.from]; delete d.jobs[mv.id]; }
+  for (const mv of moves){ const d = S.income[mv.to] = S.income[mv.to] || {}; d.jobs = d.jobs || {}; if (!(mv.id in d.jobs)) d.jobs[mv.id] = mv.v; }
+  saveLocal();
+}
 function migrateRates(){
   for (const j of S.settings.jobs || []){
     for (const f of ["wage", "fixedPay", "salary"]) syncPayField(j, f);
@@ -975,8 +998,10 @@ function periodRange(y, m){
 }
 const inPeriod = (ymd, y, m) => { const r = periodRange(y, m); return !!ymd && ymd >= r.start && ymd <= r.end; };
 const md = ymd => `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))}`;
-// a payday moved off a weekend/holiday still belongs to the period of its scheduled date (10/25 paid early on 10/23 is still "the 10/25 pay")
-const schedKey = a => a.moved && a.from ? periodKeyOf(a.from.y, a.from.m, a.from.d) : periodKeyOf(a.y, a.m, a.d);
+// a pay belongs to the month it is paid in, by calendar month: everything paid in December counts as 「12月」, whatever the start day
+// (start day 27 → 「12月」 is 11/27–12/26, and still gets the 12/27 pay, not the 11/27 one). A payday moved off a weekend/holiday keeps its scheduled date's month.
+const payKeyOf = (y, m) => { const [ky, km] = startDay() > 15 ? addMonths(y, m, -1) : [y, m]; return `${ky}-${pad(km)}`; };
+const schedKey = a => a.moved && a.from ? payKeyOf(a.from.y, a.from.m) : payKeyOf(a.y, a.m);
 // what a period is called: with a late start day (e.g. 25日〜翌月24日) most of its days are in the next month, so it takes that name
 const mName = (y = S.y, m = S.m) => `${startDay() > 15 ? addMonths(y, m, 1)[1] : m}月`;
 const periodLabel = (y, m) => { const r = periodRange(y, m); return startDay() === 1 ? `${m}月` : `${md(r.start)}〜${md(r.end)}`; };
@@ -2025,7 +2050,7 @@ function applyImport(){
   const d = S.importPending && S.importPending.data; S.importPending = null; if (!d) return;
   S.settings = Object.assign(clone(DEFAULTS), d.settings || {}); S.shifts = d.shifts || {}; S.events = d.events || {}; S.income = d.income || {}; S.ach = d.ach || {};
   S.settings.onboarded = true; S.settings.tutorialDone = true;
-  migrateWalls(); migrateRates(); [S.y, S.m] = refreshToday(); S.tab = "home"; saveLocal(); render(); toast("バックアップを読み込みました");
+  migrateWalls(); migrateRates(); migratePayKeys(); [S.y, S.m] = refreshToday(); S.tab = "home"; saveLocal(); render(); toast("バックアップを読み込みました");
 }
 /* ホーム画面に追加: on iPhone, Safari may erase a site's saved data after days without a visit unless it is added to the home screen */
 const UA = navigator.userAgent || "";
@@ -2306,7 +2331,7 @@ function viewHome(){
     <div class="row">
       <div class="date">${r.freq === "monthly" ? `${r.pd.m}/${r.pd.d}<br><span class="small">振込</span>` : `${r.freq === "daily" ? "日払い" : "週払い"}<br><span class="small">${r.payouts ? `${r.payouts}回` : "—"}</span>`}</div>
       <div class="main"><div class="title"><span class="jdot" style="--jc:${jColor(r.job.id)}"></span>${esc(r.job.name)}</div>${r.pd.moved ? `<div class="sub">振込日 ${r.pd.m}/${r.pd.d}${movedNote(r.pd)}</div>` : ""}
-        <div class="sub"><span class="chip">${r.lag ? `${r.srcM}月振込分` : "今月振込分"}</span>${(ws => ws.length ? ` <span class="chip">${md(ws[0])}〜${md(ws[ws.length - 1])}に働いた分</span>` : "")(x.payIn.filter(t => t.job.id === r.job.id).map(t => t.ev.ymd).sort())} ${r.confirmed ? `<span class="chip good">確定</span>` : r.est ? `<span class="chip">見込み</span>` : `<span class="chip warn">未入力</span>`}
+        <div class="sub"><span class="chip">${r.lag ? `${mName(r.srcY, r.srcM)}振込分` : "今月振込分"}</span>${(ws => ws.length ? ` <span class="chip">${md(ws[0])}〜${md(ws[ws.length - 1])}に働いた分</span>` : "")(x.payIn.filter(t => t.job.id === r.job.id).map(t => t.ev.ymd).sort())} ${r.confirmed ? `<span class="chip good">確定</span>` : r.est ? `<span class="chip">見込み</span>` : `<span class="chip warn">未入力</span>`}
           ${r.job.payType === "salary" ? (r.sal || r.ot || r.bonus ? [r.sal ? `月給 ${yen(r.sal)}` : "", r.ot ? `残業 ${yen(r.ot)}` : "", r.bonus ? `ボーナス ${yen(r.bonus)}` : "", r.tr ? `通勤手当 ${yen(r.tr)}` : ""].filter(Boolean).join("＋") + ` → 手取り目安 ${yen(r.est)}（額面の${netRateOf(r.job)}%）` : "この月の振込なし")
             : r.n ? `シフト${r.n}回・実働 ${dur(r.hours)} → 見込み ${yen(r.est)}${r.tr ? `（交通費 ${yen(r.tr)} 含む）` : ""}${r.fee ? `・手数料 −${yen(r.fee)}` : ""}${r.alw ? `・手当 +${yen(r.alw)}（${r.alwHitM.map(a => esc(a.name || "手当")).join("・")}）` : ""}${r.ins ? `・保険料 −${yen(r.ins)}` : ""}${r.wh ? `・所得税（乙欄）−${yen(r.wh)}` : ""}` : "シフト入力なし"}
           ${r.confirmed && r.n && r.conf !== r.est ? `・差 ${r.conf - r.est > 0 ? "+" : "−"}${yen(Math.abs(r.conf - r.est))}` : ""}</div></div>
@@ -3866,7 +3891,7 @@ document.addEventListener("click", e => {
   else if (false){
     const d = null; if (!d) return;
     S.settings = Object.assign(clone(DEFAULTS), d.settings || {}); S.shifts = d.shifts || {}; S.events = d.events || {}; S.income = d.income || {}; S.ach = d.ach || {};
-    migrateWalls(); migrateRates(); [S.y, S.m] = refreshToday(); saveLocal(); render(); toast("バックアップを読み込みました");
+    migrateWalls(); migrateRates(); migratePayKeys(); [S.y, S.m] = refreshToday(); saveLocal(); render(); toast("バックアップを読み込みました");
   }
   else if (act === "importNo"){ S.importPending = null; render(); }
   else if (act === "addCardRec"){ S.settings.recurring = (S.settings.recurring || []).concat([{id: "card", title: "クレジットカード引き落とし", day: 27, budget: "", holidayShift: "next"}]); putSettings("クレジットカード引き落とし（毎月27日）を追加しました。日付は変えられます"); }
