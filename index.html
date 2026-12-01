@@ -2700,16 +2700,18 @@ function viewShifts(){
     ${fj && fj.payType === "fixed" ? `<div class="small muted">1回あたり固定の${jobWord()}は、時刻を入れなくても金額に反映されます。</div>` : ""}
     ${fj && fj.payType === "salary" ? `<div class="small muted">月給の${jobWord()}は、残業した日だけ入れればOKです。月給そのものは毎月自動で入ります。</div>` : ""}` :
     `<div class="empty">${jobWord()}がありません。<button data-goto="settings">設定で${jobWord()}を追加</button></div>`;
-  // per job: the pay this work goes into (by the job's own cutoff, not by this calendar's range)
-  const base = inRange(todayYmd, pr) ? todayYmd : pr.end, [by0, bm0, bd0] = base.split("-").map(Number), allSh = allShifts();
+  // per job: the pay that arrives in the month after this calendar's month (n月に働いた分 → n+1月), each job by its own cutoff/payday
+  const [ps0, pm0, pd0] = pr.start.split("-").map(Number), [ty0, tm0, td0] = todayYmd.split("-").map(Number), mid = new Date(inRange(todayYmd, pr) ? Date.UTC(ty0, tm0 - 1, td0) : Date.UTC(ps0, pm0 - 1, pd0) + 14 * 864e5);
+  const [ny, nm] = addMonths(mid.getUTCFullYear(), mid.getUTCMonth() + 1, 1), allSh = allShifts();
   const perJob = jobs.map(j => {
     const dot = `<span class="jdot" style="--jc:${jColor(j.id)}"></span>${esc(j.name)}`;
     if (freqOf(j) !== "monthly") return `<span>${dot}</span>`;
-    // the next payday on or after today: work days up to ~2 months back may still be waiting to be paid (末締め翌月26日 → on 2/1 the next pay is 2/26, not 3/26)
-    let pd = payday({y: by0, m: bm0, d: bd0}, j); const t0 = Date.UTC(by0, bm0 - 1, bd0), ymdOf = q => `${q.y}-${String(q.m).padStart(2, "0")}-${String(q.d).padStart(2, "0")}`;
-    for (let k = 1; k <= 75; k++){ const x = new Date(t0 - k * 864e5), q = payday({y: x.getUTCFullYear(), m: x.getUTCMonth() + 1, d: x.getUTCDate()}, j); if (ymdOf(q) >= base && ymdOf(q) < ymdOf(pd)) pd = q; }
-    const r = monthIncome(...pd.key.split("-").map(Number), allSh).rows.find(x => x.job.id === j.id);
-    return `<span>${dot} ${pd.m}/${pd.d}に <b>${yen(r ? r.used : 0)}</b>${r && r.confirmed ? "" : "（見込み）"}</span>`;
+    const pds = {};
+    for (let k = -75; k <= 45; k++){ const x = new Date(mid.getTime() + k * 864e5), q = payday({y: x.getUTCFullYear(), m: x.getUTCMonth() + 1, d: x.getUTCDate()}, j); if (q.y === ny && q.m === nm) pds[q.key] = q; }
+    const list = Object.values(pds).sort((a, b) => a.d - b.d);
+    if (!list.length) return `<span>${dot} ${nm}月の振込なし</span>`;
+    return `<span>${dot} ${list.map(pd => { const r = monthIncome(...pd.key.split("-").map(Number), allSh).rows.find(x => x.job.id === j.id);
+      return `${pd.m}/${pd.d}に <b>${yen(r ? r.used : 0)}</b>${r && r.confirmed ? "" : "（見込み）"}`; }).join("・")}</span>`;
   }).join("");
   const isToday = S.sel === todayYmd, formOpen = !!(S.formOpen || f.editId || multi);
   return `
@@ -2721,7 +2723,7 @@ function viewShifts(){
     ${list.length < 3 && jobs.length ? `<div class="calhint">① 働く日をタップ　② 「＋ この日にシフトを追加」</div>` : ""}
     <div class="cal">${cells}</div>
     ${periodCtl("shifts")}
-    ${jobs.length ? `<div class="legend nextpay"><span class="small muted">次に入る給料</span>${perJob}</div>` : ""}
+    ${jobs.length ? `<div class="legend nextpay"><span class="small muted">${nm}月に入る給料</span>${perJob}</div>` : ""}
   </section>
   ${incSheetHtml()}
   <section class="block focus" id="dayPanel">
