@@ -616,6 +616,7 @@ body.calc-on .evpanel{padding-bottom:calc(70px + env(safe-area-inset-bottom))}
 .wpresets{display:flex;flex-wrap:wrap;gap:6px}
 .wchip{border:1px solid var(--line);background:var(--bg);border-radius:99px;padding:6px 12px;font:inherit;font-size:13px;color:inherit;cursor:pointer}
 .wchip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+.balcheck.due{border:2px solid var(--accent)}
 .offer{display:flex;flex-direction:column;gap:8px;border:1px dashed var(--accent)}
 button.wishhome{width:100%;font:inherit;color:inherit;cursor:pointer;text-align:left}
 .rwrow{display:grid;grid-template-columns:44px minmax(0,1fr);gap:10px;align-items:start;padding:10px 0;border-top:1px dashed var(--line)}
@@ -1626,6 +1627,40 @@ const balDisp = () => { const st = S.settings; return st.balance === "" || st.ba
 function setBalance(v, ymd){
   const st = S.settings; st.balance = v === "" ? "" : num(v); st.balanceDate = ymd || todayYmd; st.balanceAt = st.balanceDate === todayYmd ? Date.now() : 0; balMemo = undefined;
 }
+/* 残高だけモード: instead of logging every expense, type the bank balance about once a week.
+   What the app expected minus what the bank shows = the spending that was not recorded; it is filed as 「その他の出費」,
+   split over the budget months by days, so this month's usable money stays right. */
+const balMode = () => S.settings.spendMode === "balance";
+const ymdPlus = (ymd, n) => { const [y, m, d] = ymd.split("-").map(Number), x = new Date(Date.UTC(y, m - 1, d) + n * 864e5); return `${x.getUTCFullYear()}-${pad(x.getUTCMonth() + 1)}-${pad(x.getUTCDate())}`; };
+function balCheck(amount){
+  const L = balLedger(), A = num(amount);
+  if (!L){ setBalance(A, todayYmd); putSettings(`残高 ${yen(A)} からスタートします。1週間後くらいにまた残高を入れてください`); return; }
+  const diff = Math.round(L.now - A), from = L.from;
+  if (diff > 0){
+    // spread over the days since the last check (from+1 … today), one record per budget month
+    const days = Math.max(1, daysSince(from)), parts = {};
+    for (let i = 1; i <= days; i++){ const d = from >= todayYmd ? todayYmd : ymdPlus(from, i), k = periodKeyOf(...d.split("-").map(Number)); (parts[k] = parts[k] || {n: 0, last: d}).n++; parts[k].last = d; }
+    const ks = Object.keys(parts).sort(); let rest = diff;
+    const t0 = Date.now() - ks.length - 1, span = `${md(from < todayYmd ? ymdPlus(from, 1) : todayYmd)}〜${md(todayYmd)}`;
+    ks.forEach((k, i) => {
+      const amt = i === ks.length - 1 ? rest : Math.round(diff * parts[k].n / days); rest -= amt;
+      if (amt > 0) putDoc("events", "sp" + (t0 + i).toString(36), {manual: true, included: true, spent: true, auto: "balance", cat: "other", title: `その他の出費（${span}）`, ymd: parts[k].last, budget: "", actual: amt, memo: "残高チェックで計算", group: "", card: false}, false);
+    });
+  }
+  setBalance(A, todayYmd);
+  putSettings(diff > 0 ? `${yen(diff)} 使っていました。「その他の出費」として今月のお金から引きました`
+    : diff < 0 ? `計算より ${yen(-diff)} 多かったです（臨時収入や返金かも）。残高を ${yen(A)} に合わせました` : "計算どおりでした。この調子！");
+}
+function balCheckCard(){
+  if (!balMode()) return "";
+  const st = S.settings, L = balLedger(), ago = L ? daysSince(L.from) : 0, due = !L || ago >= 7;
+  return `<section class="block balcheck ${due ? "due" : ""}">
+    <div class="blockhead"><h2>${!L ? "口座の残高を入れてスタート" : due ? "残高チェックの日です" : "残高チェック"}</h2>${L ? `<span class="small muted">前回 ${md(L.from)}${ago ? `（${ago}日前）` : "（今日）"}</span>` : ""}</div>
+    <div class="small muted">${!L ? "銀行アプリで今の残高を見て入れてください。あとは週1回くらい残高を入れるだけで、使った額を計算します。" : `銀行アプリの残高を入れると、前回からの給料・固定費・予定の出費を差し引いて、記録していない出費を計算します。`}</div>
+    <div class="dayform"><label class="f">今の残高<input type="text" inputmode="decimal" id="hBc" placeholder="${L ? `計算では ${L.now}` : "例：50000"}"></label>
+      <button type="button" class="primary" data-act="balcheck">${L ? "チェック" : "スタート"}</button></div>
+  </section>`;
+}
 function savingPlan(src){
   const st = src || S.settings, goal = num(st.goalAmount), gm = String(st.goalMonth || "");
   if (!goal || !/^\d{4}-\d{2}$/.test(gm)) return null;
@@ -2402,6 +2437,7 @@ function viewHome(){
   return `
   ${warn.map(w => `<div class="notice warn"><div>${w}</div></div>`).join("")}
   ${hero}
+  ${balCheckCard()}
   ${(() => {
     // 1/1〜3/15: last year's 乙欄 tax can be claimed back
     if (now.m > 3 || (now.m === 3 && now.d > 15)) return "";
@@ -3464,6 +3500,11 @@ function viewSettings(){
         <button type="button" class="primary" data-act="saveBal">${L ? "残高を合わせる" : "保存する"}</button>
       </div>
       <div class="small muted">ずれたら銀行アプリの金額を入れ直してください。</div>
+      <div class="seg" role="group" aria-label="出費の記録のしかた" style="margin-top:12px">
+        <button type="button" class="wchip" data-act="spendmode" data-v="log" aria-pressed="${!balMode()}">使ったら記録する</button>
+        <button type="button" class="wchip" data-act="spendmode" data-v="balance" aria-pressed="${balMode()}">週1で残高だけ入れる</button>
+      </div>
+      <div class="small muted">「週1で残高だけ入れる」にすると、ホームで残高を入れるだけで、記録していない出費をまとめて計算します。</div>
     </section>
     <section class="block">
       <div class="blockhead"><h2>固定費</h2><span class="num">${yen(fixFor(todayKey))} / 月${fixFor(keyAdd(todayKey, 1)) !== fixFor(todayKey) ? `<span class="small muted">（来月から ${yen(fixFor(keyAdd(todayKey, 1)))}）</span>` : ""}</span></div>
@@ -3821,6 +3862,15 @@ document.addEventListener("click", e => {
   else if (act === "lagset"){
     const v = num(a.dataset.v); S.settings.jobs.forEach(j => { if (freqOf(j) === "monthly") j.useLag = v; });
     putSettings(v ? "給料は振り込まれた翌月に使う設定にしました" : "給料は振り込まれた月のうちに使う設定にしました");
+  }
+  else if (act === "balcheck"){
+    const el = document.getElementById("hBc"), v = el ? el.value : "";
+    if (toHalf(v) === "" || badNum(v)){ toast("銀行アプリの残高を数字で入れてください", "warn"); return; }
+    balCheck(calcEval(v) ?? num(v));
+  }
+  else if (act === "spendmode"){
+    S.settings.spendMode = a.dataset.v === "balance" ? "balance" : "log";
+    putSettings(balMode() ? "残高だけモードにしました。ホームで週1回くらい残高を入れてください" : "使ったら記録するモードにしました");
   }
   else if (act === "saveBal"){
     const d = S.balDraft || {};
