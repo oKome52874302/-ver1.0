@@ -2502,7 +2502,7 @@ function viewHome(){
   const upRows = evs.slice(0, 4).map(e => {
     if (e.fixed) return `<div class="li"><span class="ld"><b>${e.d}</b><span>${DOW[e.dow]}</span></span><span class="lm"><b>${esc(e.title)}</b><span>${e.card ? "固定費・カードの請求に含まれます" : "固定費"}</span></span><span class="la">${yen(e.cost)}</span></div>`;
     const c = evCost(e.doc), [k] = evStatus(e.doc);
-    const sub = k === "warn" ? `<span class="warn">金額を入力してください</span>` : e.moved && e.moved.moved ? `<span>${movedNote(e.moved).replace(/[（）]/g, "")}</span>` : rj && c ? `<span>${esc(rj.name.replace(/（.*）/, ""))} ${dur(c / num(rj.wage))}ぶん</span>` : "";
+    const sub = k === "warn" ? `<span class="warn">金額を入力してください</span>` : e.moved && e.moved.moved ? `<span>${movedNote(e.moved).replace(/[（）]/g, "")}</span>` : "";
     return `<div class="li">${ldHtml(e)}<span class="lm"><b>${esc(e.title)}</b>${sub}</span><span class="la ${c ? "" : "dim"}">${c ? yen(c) : "—"}</span></div>`;
   }).join("");
 
@@ -2612,7 +2612,7 @@ function taxReturnHtml(x, y){
 function incLabel(x){
   const lag = S.settings.jobs.some(j => freqOf(j) === "monthly" && lagOf(j) > 0);
   const pds = [...new Set(x.mi.rows.filter(r => r.pd && freqOf(r.job) === "monthly").map(r => `${r.pd.m}/${r.pd.d}`))].join("・");
-  return `${mName()}に${lag ? "使う" : "入る"}給料${pds ? `（${pds}振込）` : ""}`;
+  return `${mName()}に${lag ? "使う" : "入る"}給料`;
 }
 function savingHtml(x){
   const st = S.settings, p = savingPlan();
@@ -2772,7 +2772,7 @@ function dayPopHtml(k, ds, col){
   const [y, m, d] = k.split("-").map(Number), dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
   return `<div class="daypop" style="--col:${col}" role="dialog" aria-label="${m}月${d}日のシフト">
     <div class="dp-h"><b>${m}月${d}日（${DOW[dow]}）</b><span class="num">${yen(ds.reduce((a, s) => a + s.pay, 0))}</span><button type="button" class="dp-x" data-act="popclose" aria-label="閉じる">✕</button></div>
-    ${ds.map(s => `<div class="dp-r"><span class="jdot" style="--jc:${jColor(s.job.id)}"></span><span class="dp-m"><b>${esc(s.job.name)}</b><span>${s.time ? `${s.time}・実働 ${dur(s.paid)}` : "時刻なし"}${s.rec.note ? "・" + esc(s.rec.note) : ""}</span></span><span class="dp-a"><span class="num">${yen(s.pay)}</span><button type="button" class="ghost small-btn" data-act="popedit" data-id="${esc(s.id)}">編集する</button></span></div>`).join("")}
+    ${ds.map(s => `<div class="dp-r"><span class="jdot" style="--jc:${jColor(s.job.id)}"></span><span class="dp-m"><b>${esc(s.job.name)}</b><span>${s.time ? `${s.time}・実働 ${dur(s.paid)}` : "時刻なし"}${s.rec.note ? "・" + esc(s.rec.note) : ""}</span></span><span class="dp-a">${ds.length > 1 ? `<span class="num">${yen(s.pay)}</span>` : ""}<button type="button" class="ghost small-btn" data-act="popedit" data-id="${esc(s.id)}">編集する</button></span></div>`).join("")}
     <button type="button" class="primary dp-add" data-act="popadd">＋ この日にシフトを追加する</button>
   </div>`;
 }
@@ -2840,8 +2840,8 @@ function viewShifts(){
     <div class="row">
       <div class="date"><span class="jdot" style="--jc:${jColor(s.job.id)}"></span></div>
       <div class="main"><div class="title">${esc(s.job.name)}</div>
-        <div class="sub">${s.time ? `${s.time}・勤務 ${dur(s.span)}・休憩 ${hrs(s.brk * 60)}分・実働 ${dur(s.paid)}` : "時刻なし"}${s.night ? `・深夜 ${dur(s.night)}` : ""}${s.rec.note ? "・" + esc(s.rec.note) : ""}</div>
-        <div class="sub">支給 ${s.pd.m}/${s.pd.d}${s.pd.moved ? "（休日のためずれ）" : ""}${s.transport ? `・給与 ${yen(s.wagePay)} ＋ 交通費 ${yen(s.transport)}` : ""} ${s.needsRate ? `<span class="chip warn">${s.rateLabel}</span> <button data-goto="settings">設定</button>` : ""}</div></div>
+        <div class="sub">${s.time ? `${s.time}${s.brk ? `（休憩${hrs(s.brk * 60)}分）` : ""}` : "時刻なし"}${s.rec.note ? "・" + esc(s.rec.note) : ""}</div>
+        <div class="sub">${s.pd.m}/${s.pd.d}の給料に入ります ${s.needsRate ? `<span class="chip warn">${s.rateLabel}</span> <button data-goto="settings">設定</button>` : ""}</div></div>
       <div class="amt">${yen(s.pay)}</div>
       <div class="edit">${syncChip(s)}<button data-act="editshift" data-id="${esc(s.id)}">編集</button><button class="ghost" data-act="delshift" data-id="${esc(s.id)}">${S.confirmDel === "s:" + s.id ? "本当に削除する" : "削除"}</button></div>
     </div>`).join("");
@@ -2908,11 +2908,11 @@ const spanText = e => { const n = evDays(Object.assign({ymd: e.ymd}, e.doc)), c 
 function evRow(e, rj){
   const isB = e.rec && e.rec.id === "card", bm = billMode();
   const [k, l] = isB && !hasVal(e.doc.budget) && !hasVal(e.doc.actual) ? ["", cardKnown(e) ? `記録したカード利用 ${yen(cardKnown(e))}` : "記録したカード利用から計算"] : evStatus(e.doc), c = isB && bm ? Math.max(evCost(e.doc), cardKnown(e)) : evCost(e.doc);
-  const span = [spanText(e), e.doc.payYmd ? `${md(e.ymd)}の予定・${md(e.doc.payYmd)}に支払い${e.doc.payYmd <= todayYmd ? "済み" : ""}` : "", e.doc.card && !e.rec ? (bm ? `カード払い（${md(cardBillDay(payOf(e)))}の引き落としで数えます）` : "カード払い") : ""].filter(Boolean).join(" ・ ");
+  const span = [spanText(e), e.doc.payYmd ? `${md(e.ymd)}の予定・${md(e.doc.payYmd)}に支払い${e.doc.payYmd <= todayYmd ? "済み" : ""}` : "", e.doc.card && !e.rec ? (bm ? `カード払い・${md(cardBillDay(payOf(e)))}引き落とし` : "カード払い") : ""].filter(Boolean).join(" ・ ");
   const sub = k === "warn" ? `<span class="warn">金額を入力してください</span>`
     : hasVal(e.doc.actual) && hasVal(e.doc.budget)
       ? `<span>予算 ${yen(num(e.doc.budget))} ・ ${k === "bad" ? `<b class="bad">${yen(num(e.doc.actual) - num(e.doc.budget))} オーバー</b>` : num(e.doc.budget) > num(e.doc.actual) ? `${yen(num(e.doc.budget) - num(e.doc.actual))} 浮いた` : "ぴったり"}</span>`
-    : `<span>${e.rec ? "毎月 ・ " : ""}${e.rec && e.rec.id === "card" ? (u => `${u ? `${md(u.start)}〜${md(u.end)}利用分 ・ ` : ""}`)(cardUseRange(e)) : ""}${l}${e.moved && e.moved.moved ? " ・ " + movedNote(e.moved).replace(/[（）]/g, "") : rj && c && !hasVal(e.doc.actual) ? ` ・ ${esc(rj.name.replace(/（.*）/, ""))} ${dur(c / num(rj.wage))}ぶん` : ""}</span>`;
+    : `<span>${isB ? (u => u ? `${md(u.start)}〜${md(u.end)}利用分` : "")(cardUseRange(e)) : l}</span>`;
   return `<button type="button" class="li evbtn" data-evedit="${esc(e.id)}" aria-label="${esc(e.title)}を編集">
     ${ldHtml(e)}<span class="lm"><b>${esc(e.title)}</b>${(span ? sub.replace("<span>", `<span>${span} ・ `).replace('<span class="warn">', `<span>${span}</span><span class="warn">`) : sub).replace(/(\s・\s)+(?=\s*・|<\/span>)/g, "").replace(/(\s・\s){2,}/g, " ・ ")}</span><span class="la ${c ? "" : "dim"}">${c ? yen(c) : "—"}</span><span class="chev" aria-hidden="true">›</span></button>`;
 }
