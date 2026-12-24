@@ -419,6 +419,11 @@ details.more section.block{padding:0;background:none}
 .day.copyto{outline:2px dashed var(--accent);outline-offset:-3px}
 .copyrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px}.copybox{margin-top:10px;flex-direction:column;align-items:stretch}
 .omore{border-top:1px solid var(--line);padding-top:8px}.omore summary{cursor:pointer;color:var(--accent);font-weight:700;font-size:14px}.omore[open]{display:flex;flex-direction:column;gap:10px}
+.incrow{grid-template-columns:3.8em minmax(0,1fr) auto!important}.incrow .amt{grid-column:auto!important;text-align:right!important;font-size:1.05rem}.incrow .date b{font-size:1rem;color:var(--ink, inherit)}
+.incmore{grid-column:1 / -1;font-size:13px}.incmore summary{cursor:pointer;color:var(--muted);font-size:13px;list-style:none}.incmore summary::-webkit-details-marker{display:none}.incmore summary:after{content:" ›"}.incmore[open] summary:after{content:" ⌄"}
+.incmore[open]{display:flex;flex-direction:column;gap:8px;background:var(--bg);border-radius:12px;padding:8px 12px}.incmore .sub{line-height:1.6}.warnt{color:var(--warn)}
+.lagnote{margin-top:10px;display:flex;flex-direction:column;gap:4px;align-items:flex-start}.lagnote .small{font-size:12px}
+.diffwhy{font-size:13px}.diffwhy b{color:var(--warn)}.diffwhy ul{margin:6px 0;padding-left:1.2em;display:flex;flex-direction:column;gap:4px}
 .pctl{margin-top:8px;font-size:13px}.pctl summary{display:flex;justify-content:space-between;gap:8px;cursor:pointer;color:var(--muted);list-style:none}
 .pctl summary::-webkit-details-marker{display:none}.pctl[open]{display:flex;flex-direction:column;gap:6px}
 .evcal{display:flex;flex-direction:column;gap:4px}.evday{display:flex;flex-direction:column;gap:8px;margin-top:8px;padding-top:10px;border-top:1px solid var(--line)}.evday h2{font-size:16px;margin:0}
@@ -2386,6 +2391,37 @@ function nextPayday(shifts){
   }
   return best;
 }
+/* 確定額が見込みと大きく違うとき: look for what would explain the gap, without changing anything.
+   gross = the shifts' pay before deductions; ded = gross − estimate (fees, withholding, insurance). */
+function diffCands(r, xs){
+  const j = r.job, est = num(r.est), conf = num(r.conf), gap = est - conf;
+  if (!r.confirmed || !xs.length || j.payType === "salary" || Math.abs(gap) < Math.max(1000, est * 0.05)) return [];
+  const tol = Math.max(300, Math.round(conf * 0.015)), gross = xs.reduce((a, t) => a + t.pay, 0), ded = gross - est, out = [];
+  const near = v => Math.abs(v - conf) <= tol;
+  // 1) transport not paid with this pay
+  if (r.tr && near(est - r.tr)) out.push(`交通費（${yen(r.tr)}）が、今回の振込に入っていないのかもしれません。`);
+  // 2) one or two shifts paid next time / entered by mistake (the latest days first)
+  if (gap > 0){
+    const ss = xs.slice().sort((a, b) => b.ev.ymd.localeCompare(a.ev.ymd)), hit = [];
+    for (let i = 0; i < ss.length && hit.length < 1; i++) if (near(est - ss[i].pay)) hit.push([ss[i]]);
+    for (let i = 0; i < ss.length && hit.length < 1; i++) for (let k = i + 1; k < ss.length && hit.length < 1; k++) if (near(est - ss[i].pay - ss[k].pay)) hit.push([ss[i], ss[k]]);
+    for (const h of hit) out.push(`${h.map(t => md(t.ev.ymd)).sort().join("・")}のシフト（${yen(h.reduce((a, t) => a + t.pay, 0))}）を除くと、ほぼ一致します。締め日近くのシフトが次の給料に回ったか、入力の間違いかもしれません。`);
+  }
+  // 3) another cutoff day
+  if (freqOf(j) === "monthly" && cyclesOf(j).length === 1){
+    const c0 = cyclesOf(j)[0], all = allShifts().filter(t => t.job.id === j.id), same = q => q.y === r.pd.y && q.m === r.pd.m && q.d === r.pd.d;
+    for (const c of [5, 10, 15, 20, 25, 0]){
+      if (c === c0.cutoff) continue;
+      const j2 = Object.assign({}, j, {cycles: [{cutoff: c, payOffset: c0.payOffset, payDay: c0.payDay}], cutoff: c}), ys = all.filter(t => same(payday(t.ev, j2)));
+      if (ys.length && near(ys.reduce((a, t) => a + t.pay, 0) - ded)) out.push(`締め日が${c ? c + "日" : "月末"}だとすると、ほぼ一致します（${md(ys.map(t => t.ev.ymd).sort()[0])}〜${md(ys.map(t => t.ev.ymd).sort().pop())}の分）。給与明細の締め日を確かめてみてください。`);
+    }
+  }
+  // 4) shifts missing from the app
+  if (gap < 0 && r.hours > 0) out.push(`シフトが約${dur(-gap / (gross / r.hours))}ぶん、アプリに入っていないのかもしれません。`);
+  // 5) a different hourly rate (研修中の時給など)
+  if (!out.length && j.payType === "hourly" && r.hours > 0 && num(j.wage)) out.push(`時給にすると、1時間あたり約${yen(Math.abs(Math.round(gap / r.hours)))}${gap > 0 ? "少ない" : "多い"}計算です（研修中の時給・深夜割増・手当の違いなど）。`);
+  return out.slice(0, 3);
+}
 function viewHome(){
   const x = summary(S.y, S.m);
   const rj = rateJob();
@@ -2393,18 +2429,24 @@ function viewHome(){
   const warn = [];
   if (x.missingRate) warn.push(`時給が未設定のバイト先があります。<button data-goto="settings">設定で入力</button>`);
   if (!S.settings.jobs.length) warn.push(`バイト先がまだありません。<button data-goto="settings">バイト先を登録</button>`);
-  const jobRows = mi.rows.map(r => `
-    <div class="row">
-      <div class="date">${r.freq === "monthly" ? `${r.pd.m}/${r.pd.d}<br><span class="small">振込</span>` : `${r.freq === "daily" ? "日払い" : "週払い"}<br><span class="small">${r.payouts ? `${r.payouts}回` : "—"}</span>`}</div>
-      <div class="main"><div class="title"><span class="jdot" style="--jc:${jColor(r.job.id)}"></span>${esc(r.job.name)}</div>${r.pd.moved ? `<div class="sub">振込日 ${r.pd.m}/${r.pd.d}${movedNote(r.pd)}</div>` : ""}
-        <div class="sub"><span class="chip">${r.lag ? `${mName(r.srcY, r.srcM)}振込分` : "今月振込分"}</span>${(ws => ws.length ? ` <span class="chip">${md(ws[0])}〜${md(ws[ws.length - 1])}に働いた分</span>` : "")(x.payIn.filter(t => t.job.id === r.job.id).map(t => t.ev.ymd).sort())} ${r.confirmed ? `<span class="chip good">確定</span>` : r.est ? `<span class="chip">見込み</span>` : `<span class="chip warn">未入力</span>`}
+  // one line per pay: when / who / how much. The working, deductions and the 確定額 box fold away under 「内訳・確定額」
+  const jobRows = mi.rows.map(r => { const key = `${r.job.id}-${r.srcKey}`, open = !!(S.incOpen && S.incOpen[key]), ws = x.payIn.filter(t => t.job.id === r.job.id).map(t => t.ev.ymd).sort();
+    return `
+    <div class="row incrow">
+      <div class="date">${r.freq === "monthly" ? `<b>${r.pd.m}/${r.pd.d}</b>` : r.freq === "daily" ? "日払い" : "週払い"}</div>
+      <div class="main"><div class="title"><span class="jdot" style="--jc:${jColor(r.job.id)}"></span>${esc(r.job.name)}</div>
+        <div class="sub">${r.confirmed ? "確定" : r.est ? "見込み" : `<span class="warnt">未入力</span>`}${r.lag ? `・${mName(r.srcY, r.srcM)}に振込` : ""}${r.freq !== "monthly" && r.payouts ? `・${r.payouts}回` : ""}</div></div>
+      <div class="amt">${yen(r.used)}</div>
+      <details class="incmore" data-incmore="${esc(key)}" ${open ? "open" : ""}><summary>内訳・確定額</summary>
+        <div class="sub">${r.pd.moved ? `振込日 ${r.pd.m}/${r.pd.d}${movedNote(r.pd)}<br>` : ""}${ws.length ? `${md(ws[0])}〜${md(ws[ws.length - 1])}に働いた分<br>` : ""}
           ${r.job.payType === "salary" ? (r.sal || r.ot || r.bonus ? [r.sal ? `月給 ${yen(r.sal)}` : "", r.ot ? `残業 ${yen(r.ot)}` : "", r.bonus ? `ボーナス ${yen(r.bonus)}` : "", r.tr ? `通勤手当 ${yen(r.tr)}` : ""].filter(Boolean).join("＋") + ` → 手取り目安 ${yen(r.est)}（額面の${netRateOf(r.job)}%）` : "この月の振込なし")
             : r.n ? `シフト${r.n}回・実働 ${dur(r.hours)} → 見込み ${yen(r.est)}${r.tr ? `（交通費 ${yen(r.tr)} 含む）` : ""}${r.fee ? `・手数料 −${yen(r.fee)}` : ""}${r.alw ? `・手当 +${yen(r.alw)}（${r.alwHitM.map(a => esc(a.name || "手当")).join("・")}）` : ""}${r.ins ? `・保険料 −${yen(r.ins)}` : ""}${r.wh ? `・所得税（乙欄）−${yen(r.wh)}` : ""}` : "シフト入力なし"}
-          ${r.confirmed && r.n && r.conf !== r.est ? `・差 ${r.conf - r.est > 0 ? "+" : "−"}${yen(Math.abs(r.conf - r.est))}` : ""}</div></div>
-      <div class="amt">${yen(r.used)}</div>
-      <div class="edit"><label class="inline">確定額 <input type="text" inputmode="decimal" id="ij-${esc(r.job.id)}-${r.srcKey}" data-inc-job="${esc(r.job.id)}" data-inc-key="${r.srcKey}" value="${r.confirmed ? esc(r.conf) : ""}" placeholder="${r.est ? esc(r.est) : "円"}"></label>
-        ${r.confirmed ? `<button class="ghost" data-act="clearInc" data-id="${esc(r.job.id)}" data-key="${r.srcKey}">確定を取り消す</button>` : ""}</div>
-    </div>`).join("");
+          ${r.confirmed && r.n && r.conf !== r.est ? `・確定額との差 ${r.conf - r.est > 0 ? "+" : "−"}${yen(Math.abs(r.conf - r.est))}` : ""}</div>
+        ${(cs => cs.length ? `<div class="diffwhy"><b>見込みと違う理由の候補</b><ul>${cs.map(c => `<li>${c}</li>`).join("")}</ul></div>` : "")(diffCands(r, x.payIn.filter(t => t.job.id === r.job.id)))}
+        <div class="edit"><label class="inline">確定額 <input type="text" inputmode="decimal" id="ij-${esc(r.job.id)}-${r.srcKey}" data-inc-job="${esc(r.job.id)}" data-inc-key="${r.srcKey}" value="${r.confirmed ? esc(r.conf) : ""}" placeholder="${r.est ? esc(r.est) : "円"}"></label>
+          ${r.confirmed ? `<button class="ghost" data-act="clearInc" data-id="${esc(r.job.id)}" data-key="${r.srcKey}">確定を取り消す</button>` : ""}</div>
+      </details>
+    </div>`; }).join("");
   const otherRows = mi.others.map((o, i) => `
     <div class="row">
       <div class="date">その他</div>
@@ -2496,11 +2538,13 @@ function viewHome(){
     return `<button type="button" class="workedline simplerow" data-incopen="work"><span>${mName()}に働いた分の見込み <b>${filled.length ? yen(total) : "未入力"}</b></span><span class="small muted">${filled.length ? `${rows[0].sub.split("・").pop()} → 直す ›` : "シフトボードなどの見込みを入れる ›"}</span></button>`;
   })() : ""}
   <details class="more" ${S.openMore === "income" ? "open" : ""} data-more="income"><summary>${mName()}に${S.settings.jobs.some(j => freqOf(j) === "monthly" && lagOf(j) > 0) ? "使う" : "入る"}給料<span class="sv">${yen(x.income)}</span></summary><div class="inner">
-    <div class="small muted">${(() => { const mj = S.settings.jobs.filter(j => freqOf(j) === "monthly"), lag1 = mj.some(j => lagOf(j) > 0);
-      return mj.length ? (lag1 ? `${mName()}の出費は、<b>前の月に振り込まれた給料</b>でまかなう設定です（給料日のお金は翌月に使う）。` : `${mName()}の出費は、<b>${mName()}に振り込まれた給料</b>でまかなう設定です。`) : ""; })()}振込額が分かったら「確定額」に入れると、見込みより優先します。</div>
-    ${S.settings.jobs.some(j => freqOf(j) === "monthly") ? (lag1 => `<button type="button" class="ghost owgoal" data-act="lagset" data-v="${lag1 ? 0 : 1}">${lag1 ? "振り込まれた月のうちに使う設定に変える" : "振り込まれた翌月に使う設定に変える"}</button>`)(S.settings.jobs.some(j => freqOf(j) === "monthly" && lagOf(j) > 0)) : ""}
     <div class="rows">${jobRows || `<div class="empty">バイト先がありません。<button data-goto="settings">バイト先を追加</button></div>`}${otherRows}</div>
     <div class="dayform"><button type="button" class="primary" data-incopen="budget">給料の金額をまとめて入力</button><button data-act="addOther">＋ その他の収入を追加</button></div>
+    <div class="lagnote">
+    <div class="small muted">${(() => { const mj = S.settings.jobs.filter(j => freqOf(j) === "monthly"), lag1 = mj.some(j => lagOf(j) > 0);
+      return mj.length ? (lag1 ? `${mName()}の出費は、<b>前の月に振り込まれた給料</b>でまかなう設定です（給料日のお金は翌月に使う）。` : `${mName()}の出費は、<b>${mName()}に振り込まれた給料</b>でまかなう設定です。`) : ""; })()}振込額が分かったら「内訳・確定額」から入れると、見込みより優先します。</div>
+    ${S.settings.jobs.some(j => freqOf(j) === "monthly") ? (lag1 => `<button type="button" class="ghost owgoal" data-act="lagset" data-v="${lag1 ? 0 : 1}">${lag1 ? "振り込まれた月のうちに使う設定に変える" : "振り込まれた翌月に使う設定に変える"}</button>`)(S.settings.jobs.some(j => freqOf(j) === "monthly" && lagOf(j) > 0)) : ""}
+    </div>
   </div></details>
   ${npHtml}
   ${(() => {
@@ -4775,6 +4819,7 @@ document.addEventListener("change", e => {
   const t = e.target; if (!t.dataset || !t.dataset.onbMs) return;
   e.stopPropagation(); S.settings.monthStart = num(t.value); persist(); render();
 }, true);
+document.addEventListener("toggle", e => { const t = e.target; if (t.dataset && t.dataset.incmore !== undefined){ S.incOpen = S.incOpen || {}; S.incOpen[t.dataset.incmore] = t.open; } }, true);
 document.addEventListener("toggle", e => { const t = e.target; if (t.dataset && t.dataset.onbmore !== undefined){ S.onbMore = S.onbMore || {}; S.onbMore[t.dataset.onbmore] = t.open; } }, true);
 function setPath(path, val){
   const parts = path.split(".");
