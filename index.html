@@ -785,7 +785,7 @@ try { const t = (location.hash || "").slice(1); if (["home","shifts","events","a
 
 /* ---------- storage ---------- */
 const LS = "shipoke-v1";
-function saveLocal(){ if (db) return; try { localStorage.setItem(LS, JSON.stringify({settings:settingsToStore(), shifts:S.shifts, events:S.events, income:S.income, ach:S.ach})); } catch(e){} }
+function saveLocal(){ tmClear(); if (db) return; try { localStorage.setItem(LS, JSON.stringify({settings:settingsToStore(), shifts:S.shifts, events:S.events, income:S.income, ach:S.ach})); } catch(e){} }
 /* JOB settings are edited on screen first and stored with 「保存する」 */
 const holdJob = () => !!(S.settings.onboarded && S.tab === "settings" && (S.setTab || "jobs") === "jobs" && S.jobSnap && S.jobOpen === S.jobSnap.id && S.settings.jobs.some(j => j.id === S.jobSnap.id));
 function settingsToStore(){
@@ -852,8 +852,9 @@ function saved(p, msg){
 let renderQueued = false;
 function renderSoon(){ if (renderQueued) return; renderQueued = true; setTimeout(() => { renderQueued = false; render(); }, 0); }
 function persistSettings(msg){ if (holdJob()){ markJobDirty(); return; } if (db) saved(db.doc("app/settings").set(S.settings), msg); else { saveLocal(); saved(null, msg); } }
-function putSettings(msg){ renderSoon(); if (holdJob()){ S.jobDirty = true; return; } if (db) saved(db.doc("app/settings").set(S.settings), msg); else { saveLocal(); saved(null, msg); } }
+function putSettings(msg){ tmClear(); renderSoon(); if (holdJob()){ S.jobDirty = true; return; } if (db) saved(db.doc("app/settings").set(S.settings), msg); else { saveLocal(); saved(null, msg); } }
 function putDoc(col, id, data, msg){
+  tmClear();
   if (data === null) delete S[col][id]; else S[col][id] = data;
   renderSoon();
   if (db){ const ref = db.doc(col + "/" + id); saved(data === null ? ref.delete() : ref.set(data), msg); }
@@ -1161,7 +1162,13 @@ function calcShift(r, job, id){
   return {id, rec: r, ev, job, span, brk, paid, night, weekend, ot, rateNote, avgRate, pay, rawPay: pay, wagePay, transport: transport + alwTr, alwHit, excluded: false, needsRate,
           rateLabel, pd: job ? payday(ev, job) : {y, m, d, key: ""}, time: a && b ? `${r.start}–${r.end}` : ""};
 }
-function allShifts(){
+/* per-task memo: one render (or one achievements check) asks for the same shifts / month lists / balance dozens of times.
+   Results live until the current task ends, and are dropped at every render start and every save. */
+let TM = null;
+function tmemo(k, fn){ if (!TM){ const mine = TM = new Map(); queueMicrotask(() => { if (TM === mine) TM = null; }); } if (!TM.has(k)) TM.set(k, fn()); return TM.get(k); }
+function tmClear(){ TM = null; }
+function allShifts(){ return tmemo("sh", allShiftsRaw).slice(); }
+function allShiftsRaw(){
   const out = [];
   for (const [id, r] of Object.entries(S.shifts)){ const j = jobById(r.job); if (j && r.ymd) out.push(calcShift(r, j, id)); }
   return out.sort((x, y) => (x.ev.ymd + (x.rec.start || "")).localeCompare(y.ev.ymd + (y.rec.start || "")));
@@ -1274,7 +1281,8 @@ function excludedRecurring(y, m){
     return inPeriod(`${a.y}-${pad(a.m)}-${pad(a.d)}`, y, m) && (S.events[`rc_${r.id}_${by}${pad(bm)}`] || {}).included === false;
   })).map(r => Object.assign({}, r, {key: [-1, 0, 1, 2].map(off => addMonths(y, m, off)).map(([by, bm]) => `${by}${pad(bm)}`).find(k => (S.events[`rc_${r.id}_${k}`] || {}).included === false)}));
 }
-function eventList(y, m){
+function eventList(y, m){ return tmemo(`ev${y}-${m}`, () => eventListRaw(y, m)).slice(); }
+function eventListRaw(y, m){
   const colors = String(S.settings.eventColors || "").split(/[,、\s]+/).filter(Boolean);
   const out = [];
   for (const ev of S.cal){
@@ -1590,7 +1598,8 @@ const monthsBetween = (a, b) => (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) 
    + pay on its payday, − spending on its day, up to today. Card spending comes off on the card's withdrawal day.
    Today's budgets / fixed costs / pay are left to the forecast; only 使った records of today count here. */
 let balMemo, balRendering = false;
-function balLedger(){
+function balLedger(){ return tmemo("bal", balLedgerRaw); }
+function balLedgerRaw(){
   if (balMemo !== undefined) return balMemo;
   const st = S.settings; let res = null;
   if (st.balance !== "" && st.balance != null){
@@ -1627,6 +1636,7 @@ function balLedger(){
 const balNow = () => { const l = balLedger(); return l ? l.now : 0; };
 const balDisp = () => { const st = S.settings; return st.balance === "" || st.balance == null ? "" : String(balNow()); };
 function setBalance(v, ymd){
+  tmClear();
   const st = S.settings; st.balance = v === "" ? "" : num(v); st.balanceDate = ymd || todayYmd; st.balanceAt = st.balanceDate === todayYmd ? Date.now() : 0; balMemo = undefined;
 }
 /* 残高だけモード: instead of logging every expense, type the bank balance about once a week.
@@ -2293,6 +2303,7 @@ function askPersist(){ try { if (navigator.storage && navigator.storage.persist 
 /* かんたんモード: shifts live in another app (シフトボード etc.); the viewer types the monthly pay estimate instead */
 const isSimple = () => S.settings.mode === "simple";
 function render(){
+  tmClear();
   balRendering = true; balMemo = undefined; queueMicrotask(() => { balRendering = false; balMemo = undefined; });
   { const st = document.querySelector('nav [data-tab=shifts]'), qs = document.querySelector('#sheet [data-act=quickShift]');
     if (st) st.hidden = isSimple(); if (qs) qs.hidden = isSimple();
