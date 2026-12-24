@@ -619,6 +619,7 @@ body.calc-on .evpanel{padding-bottom:calc(70px + env(safe-area-inset-bottom))}
 .wchip{border:1px solid var(--line);background:var(--bg);border-radius:99px;padding:6px 12px;font:inherit;font-size:13px;color:inherit;cursor:pointer}
 .wchip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
 .balcheck.due{border:2px solid var(--accent)}
+.bcres{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;background:var(--bg);border-radius:12px;padding:8px 12px}
 .offer{display:flex;flex-direction:column;gap:8px;border:1px dashed var(--accent)}
 button.wishhome{width:100%;font:inherit;color:inherit;cursor:pointer;text-align:left}
 .rwrow{display:grid;grid-template-columns:44px minmax(0,1fr);gap:10px;align-items:start;padding:10px 0;border-top:1px dashed var(--line)}
@@ -1647,7 +1648,9 @@ const ymdPlus = (ymd, n) => { const [y, m, d] = ymd.split("-").map(Number), x = 
 function balCheck(amount){
   const L = balLedger(), A = num(amount);
   if (!L){ setBalance(A, todayYmd); putSettings(`残高 ${yen(A)} からスタートします。1週間後くらいにまた残高を入れてください`); return; }
-  const diff = Math.round(L.now - A), from = L.from;
+  const diff = Math.round(L.now - A), from = L.from, st = S.settings, ids = [];
+  const prev = {balance: st.balance, balanceDate: st.balanceDate, balanceAt: st.balanceAt};
+  const est = L.items.some(i => i.amt > 0 && /見込み/.test(i.title));
   if (diff > 0){
     // spread over the days since the last check (from+1 … today), one record per budget month
     const days = Math.max(1, daysSince(from)), parts = {};
@@ -1656,10 +1659,12 @@ function balCheck(amount){
     const t0 = Date.now() - ks.length - 1, span = `${md(from < todayYmd ? ymdPlus(from, 1) : todayYmd)}〜${md(todayYmd)}`;
     ks.forEach((k, i) => {
       const amt = i === ks.length - 1 ? rest : Math.round(diff * parts[k].n / days); rest -= amt;
-      if (amt > 0) putDoc("events", "sp" + (t0 + i).toString(36), {manual: true, included: true, spent: true, auto: "balance", cat: "other", title: `その他の出費（${span}）`, ymd: parts[k].last, budget: "", actual: amt, memo: "残高チェックで計算", group: "", card: false}, false);
+      if (amt > 0) ids.push("sp" + (t0 + i).toString(36));
+      if (amt > 0) putDoc("events", ids[ids.length - 1], {manual: true, included: true, spent: true, auto: "balance", cat: "other", title: `その他の出費（${span}）`, ymd: parts[k].last, budget: "", actual: amt, memo: "残高チェックで計算", group: "", card: false}, false);
     });
   }
   setBalance(A, todayYmd);
+  st.lastCheck = {ids, prev, diff, from, to: todayYmd, days: Math.max(1, daysSince(from)), est: est && diff > 0};
   putSettings(diff > 0 ? `${yen(diff)} 使っていました。「その他の出費」として今月のお金から引きました`
     : diff < 0 ? `計算より ${yen(-diff)} 多かったです（臨時収入や返金かも）。残高を ${yen(A)} に合わせました` : "計算どおりでした。この調子！");
 }
@@ -1669,6 +1674,8 @@ function balCheckCard(){
   return `<section class="block balcheck ${due ? "due" : ""}">
     <div class="blockhead"><h2>${!L ? "口座の残高を入れてスタート" : due ? "残高チェックの日です" : "残高チェック"}</h2>${L ? `<span class="small muted">前回 ${md(L.from)}${ago ? `（${ago}日前）` : "（今日）"}</span>` : ""}</div>
     <div class="small muted">${!L ? "銀行アプリで今の残高を見て入れてください。あとは週1回くらい残高を入れるだけで、使った額を計算します。" : `銀行アプリの残高を入れると、前回からの給料・固定費・予定の出費を差し引いて、記録していない出費を計算します。`}</div>
+    ${(lc => !lc ? "" : `<div class="bcres"><span>前回のチェック（${md(lc.to)}）：${lc.diff > 0 ? `${lc.days}日で <b>${yen(lc.diff)}</b> 使った（1日あたり ${yen(Math.round(lc.diff / lc.days))}）` : lc.diff < 0 ? `計算より ${yen(-lc.diff)} 多かった` : "計算どおり"}</span>${lc.to === todayYmd ? `<button type="button" class="ghost small-btn" data-act="balundo">取り消す</button>` : ""}</div>
+      ${lc.est ? `<div class="small muted">この間の給料はまだ見込みの金額です。振込額が違うと、その差も出費に入ります。<button type="button" class="link" data-incopen="budget">確定額を入れる ›</button></div>` : ""}`)(st.lastCheck)}
     <div class="dayform"><label class="f">今の残高<input type="text" inputmode="decimal" id="hBc" placeholder="${L ? `計算では ${L.now}` : "例：50000"}"></label>
       <button type="button" class="primary" data-act="balcheck">${L ? "チェック" : "スタート"}</button></div>
   </section>`;
@@ -3910,6 +3917,12 @@ document.addEventListener("click", e => {
     const el = document.getElementById("hBc"), v = el ? el.value : "";
     if (toHalf(v) === "" || badNum(v)){ toast("銀行アプリの残高を数字で入れてください", "warn"); return; }
     balCheck(calcEval(v) ?? num(v));
+  }
+  else if (act === "balundo"){
+    const lc = S.settings.lastCheck; if (!lc) return;
+    for (const id of lc.ids || []) if (S.events[id]) putDoc("events", id, null, false);
+    Object.assign(S.settings, lc.prev); S.settings.lastCheck = null; tmClear(); balMemo = undefined;
+    putSettings("残高チェックを取り消しました。もう一度入れ直してください");
   }
   else if (act === "spendmode"){
     S.settings.spendMode = a.dataset.v === "balance" ? "balance" : "log";
