@@ -416,6 +416,8 @@ details.more section.block{padding:0;background:none}
 .day .dots{display:flex;gap:2px;height:6px}
 .day .evamt{font-size:10px;font-weight:900;line-height:1;height:10px;color:var(--pop);white-space:nowrap}
 .day[aria-pressed="true"] .evamt{color:var(--gold)}
+.day.copyto{outline:2px dashed var(--accent);outline-offset:-3px}
+.copyrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px}.copybox{margin-top:10px;flex-direction:column;align-items:stretch}
 .pctl{margin-top:8px;font-size:13px}.pctl summary{display:flex;justify-content:space-between;gap:8px;cursor:pointer;color:var(--muted);list-style:none}
 .pctl summary::-webkit-details-marker{display:none}.pctl[open]{display:flex;flex-direction:column;gap:6px}
 .evcal{display:flex;flex-direction:column;gap:4px}.evday{display:flex;flex-direction:column;gap:8px;margin-top:8px;padding-top:10px;border-top:1px solid var(--line)}.evday h2{font-size:16px;margin:0}
@@ -2701,6 +2703,35 @@ function dayPopHtml(k, ds, col){
     <button type="button" class="primary dp-add" data-act="popadd">＋ この日にシフトを追加する</button>
   </div>`;
 }
+/* シフトのコピー: fill days from the same weekday 1 week (this week) or 4 weeks (the rest of this calendar) earlier.
+   A job that already has a shift on the target day is skipped, so pressing it twice adds nothing. */
+const ymdShift = (ymd, n) => { const x = new Date(Date.parse(ymd + "T00:00:00Z") + n * 864e5); return `${x.getUTCFullYear()}-${pad(x.getUTCMonth() + 1)}-${pad(x.getUTCDate())}`; };
+function copyPlan(kind){
+  const pr = calRange("shifts"), days = [];
+  if (kind === "week"){
+    const base = S.sel || todayYmd, dow = new Date(Date.parse(base + "T00:00:00Z")).getUTCDay();
+    for (let i = 0; i < 7; i++) days.push(ymdShift(base, i - dow));
+  } else for (let d = todayYmd > pr.start ? todayYmd : pr.start; d <= pr.end; d = ymdShift(d, 1)) days.push(d);
+  const back = kind === "week" ? 7 : 28, recs = Object.values(S.shifts), items = [];
+  for (const d of days){
+    const src = ymdShift(d, -back);
+    for (const r of recs.filter(r => r.ymd === src && jobById(r.job))){
+      if (recs.some(x => x.ymd === d && x.job === r.job)) continue;
+      items.push({ymd: d, rec: {job: r.job, ymd: d, start: r.start || "", end: r.end || "", breakMin: r.breakMin ?? "", transport: r.transport ?? "", note: r.note || "", calEventId: "", calAdopted: false, calSync: ""}});
+    }
+  }
+  return {kind, days, items};
+}
+function copyBoxHtml(){
+  const pl = S.copyPlan;
+  if (pl){
+    const byJob = {}; pl.items.forEach(it => { byJob[it.rec.job] = (byJob[it.rec.job] || 0) + 1; });
+    return `<div class="copybox notice ${pl.items.length ? "" : "warn"}"><div><b>${pl.kind === "week" ? `${md(pl.days[0])}〜${md(pl.days[6])}に、前の週と同じシフト` : `${md(pl.days[0])}〜${md(pl.days[pl.days.length - 1])}に、4週前と同じ曜日のシフト`}</b><br>
+      <span class="small">${pl.items.length ? `${Object.entries(byJob).map(([j, n]) => `${esc(jobById(j).name)} ${n}回`).join("・")} を追加します（もう入っている日は飛ばします）` : "コピーできるシフトがありません（元の日にシフトがないか、もう入っています）"}</span></div>
+      <div class="dayform">${pl.items.length ? `<button type="button" class="primary small-btn" data-act="copygo">${pl.items.length}件追加する</button>` : ""}<button type="button" class="ghost small-btn" data-act="copycancel">やめる</button></div></div>`;
+  }
+  return `<div class="copyrow"><span class="small muted">まとめて入れる：</span><button type="button" class="wchip" data-act="copyplan" data-v="week">先週と同じ</button><button type="button" class="wchip" data-act="copyplan" data-v="month">4週前と同じ曜日で残りを埋める</button></div>`;
+}
 const toForm = () => setTimeout(() => { const f = document.getElementById("shiftForm"); if (f) f.scrollIntoView({behavior: "smooth", block: "center"}); }, 30);
 function viewShifts(){
   const jobs = S.settings.jobs;
@@ -2724,7 +2755,7 @@ function viewShifts(){
     const ds = byDay[key] || [];
     const dots = ds.slice(0, 3).map(s => `<i style="--jc:${jColor(s.job.id)}"></i>`).join("");
     // when a period crosses into the next month, the 1st shows its month so the grid stays readable
-    cells += `<button class="day ${key === todayYmd ? "today" : ""}" data-day="${key}" ${ds.length ? `data-has="1"` : ""} aria-pressed="${Array.isArray(S.multi) && S.multi.length ? S.multi.includes(key) : key === S.sel}" aria-label="${cm}月${d}日${ds.length ? `、シフト${ds.length}件` : ""}"><span class="dn">${d === 1 && i > 0 ? `${cm}/1` : d}</span><span class="dots">${dots}</span></button>`;
+    cells += `<button class="day ${key === todayYmd ? "today" : ""}${S.copyPlan && S.copyPlan.items.some(it => it.ymd === key) ? " copyto" : ""}" data-day="${key}" ${ds.length ? `data-has="1"` : ""} aria-pressed="${Array.isArray(S.multi) && S.multi.length ? S.multi.includes(key) : key === S.sel}" aria-label="${cm}月${d}日${ds.length ? `、シフト${ds.length}件` : ""}"><span class="dn">${d === 1 && i > 0 ? `${cm}/1` : d}</span><span class="dots">${dots}</span></button>`;
     // the bubble for the tapped day goes right under its week
     const p = first + i; if (key === S.pop) popCol = p % 7;
     if (popCol >= 0 && (p % 7 === 6 || new Date(t + 864e5).toISOString().slice(0, 10) > pr.end)){ cells += dayPopHtml(S.pop, byDay[S.pop] || [], popCol); popCol = -1; }
@@ -2783,6 +2814,7 @@ function viewShifts(){
     ${(() => { const pend = list.filter(x => needsSync(x.rec) && !syncing.has(x.id)); return S.settings.calSync && pend.length && mcp ? `<div class="notice warn"><div>Google カレンダーに未反映のシフトが ${pend.length}件 あります。</div><button data-act="syncmonth">まとめて反映</button></div>` : ""; })()}
     ${list.length < 3 && jobs.length ? `<div class="calhint">① 働く日をタップ　② 「＋ この日にシフトを追加」</div>` : ""}
     <div class="cal">${cells}</div>
+    ${jobs.length ? copyBoxHtml() : ""}
     ${periodCtl("shifts")}
     ${jobs.length ? `<div class="legend nextpay"><span class="small muted">${nm}月に入る給料</span>${perJob}</div>` : ""}
   </section>
@@ -3809,7 +3841,7 @@ ${lines}
 }
 
 /* ---------- events ---------- */
-function setMonth(dm){
+function setMonth(dm){ S.copyPlan = null;
   let m = S.m + dm, y = S.y; if (m < 1){ m = 12; y--; } if (m > 12){ m = 1; y++; }
   S.y = y; S.m = m;
   S.sel = null; S.evEdit = null; S.incEdit = null; if (S.calYear !== y && mcp) fetchCalendar(y, false); else render();
@@ -3818,7 +3850,7 @@ document.getElementById("prevM").onclick = () => setMonth(-1);
 document.getElementById("nextM").onclick = () => setMonth(1);
 document.querySelector("nav.tabs").addEventListener("click", e => {
   const b = e.target.closest("button[data-tab]"); if (!b || S.jobAsk) return;
-  S.tab = b.dataset.tab; S.multi = null; S.pop = null; S.formOpen = false; S.balDraft = null; try { history.replaceState(null, "", "#" + S.tab); } catch(_){}
+  S.tab = b.dataset.tab; S.multi = null; S.pop = null; S.copyPlan = null; S.formOpen = false; S.balDraft = null; try { history.replaceState(null, "", "#" + S.tab); } catch(_){}
   render();
 });
 
@@ -3980,6 +4012,20 @@ document.addEventListener("click", e => {
     const rows = brkRows(j).map(r => ({over: r.over, min: r.min})); delete j.brkMin; delete j.brkOver;
     if (act === "addbrk") rows.push(rows.length ? {over: 8, min: 60} : {over: 6, min: 45}); else rows.splice(Number(a.dataset.k), 1);
     j.brkRules = rows; putSettings(`「${esc(j.name)}」のいつもの休憩を保存しました`);
+  }
+  else if (act === "copyplan"){ S.copyPlan = copyPlan(a.dataset.v === "week" ? "week" : "month"); render(); }
+  else if (act === "copycancel"){ S.copyPlan = null; render(); }
+  else if (act === "copygo"){
+    const pl = S.copyPlan; S.copyPlan = null; if (!pl || !pl.items.length){ render(); return; }
+    const base = Date.now().toString(36), ids = [];
+    pl.items.forEach((it, i) => { const id = `s${base}${i.toString(36)}${Math.random().toString(36).slice(2, 4)}`; ids.push(id); putDoc("shifts", id, it.rec, false); });
+    S.copyUndo = ids;
+    toast(`${ids.length}件のシフトを追加しました <button type="button" class="undo" data-act="copyundo">取り消す</button>`, "undo");
+  }
+  else if (act === "copyundo"){
+    const ids = S.copyUndo || []; S.copyUndo = null;
+    ids.forEach(id => { if (S.shifts[id]) putDoc("shifts", id, null, false); });
+    toast(`${ids.length}件のシフトを取り消しました`);
   }
   else if (act === "undoShift"){
     const r = S.shifts[id]; if (!r) return;
