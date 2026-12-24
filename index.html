@@ -787,6 +787,16 @@ try { const t = (location.hash || "").slice(1); if (["home","shifts","events","a
 
 /* ---------- storage ---------- */
 const LS = "shipoke-v1";
+/* 自動の控え: once a day, a copy of the data as it was when the app was opened (last 7 days), kept in this browser.
+   It does not survive losing the phone, but it undoes a bad day (wrong delete, wrong import). */
+const SNAP = "shipoke-snap";
+const snapList = () => { try { const a = JSON.parse(localStorage.getItem(SNAP) || "[]"); return Array.isArray(a) ? a : []; } catch(_){ return []; } };
+function takeSnapshot(){
+  if (!S.settings.onboarded || db) return;
+  const list = snapList(); if (list.some(x => x.at === todayYmd)) return;
+  list.unshift({at: todayYmd, data: {app: "shipoke", v: 1, at: todayYmd, settings: S.settings, shifts: S.shifts, events: S.events, income: S.income, ach: S.ach}});
+  for (let n = Math.min(list.length, 7); n > 0; n--){ try { localStorage.setItem(SNAP, JSON.stringify(list.slice(0, n))); return; } catch(_){} }
+}
 function saveLocal(){ tmClear(); if (db) return; try { localStorage.setItem(LS, JSON.stringify({settings:settingsToStore(), shifts:S.shifts, events:S.events, income:S.income, ach:S.ach})); } catch(e){} }
 /* JOB settings are edited on screen first and stored with 「保存する」 */
 const holdJob = () => !!(S.settings.onboarded && S.tab === "settings" && (S.setTab || "jobs") === "jobs" && S.jobSnap && S.jobOpen === S.jobSnap.id && S.settings.jobs.some(j => j.id === S.jobSnap.id));
@@ -3664,9 +3674,12 @@ function viewSettings(){
       ${/iPhone|iPad|iPod/.test(navigator.userAgent) && !(navigator.standalone || matchMedia("(display-mode: standalone)").matches) ? `<p class="notice warn" style="margin:0"><span>iPhoneのSafariは、ホーム画面に追加していないサイトのデータを、しばらく開かないと消すことがあります。共有ボタンの「ホーム画面に追加」から開くのがおすすめです。</span></p>` : ""}
       <div class="dayform"><button type="button" class="primary" data-act="exportData">書き出す（ファイルに保存）</button>
         <label class="btnlike">読み込む<input type="file" id="importFile" accept="application/json,.json" hidden></label></div>
+      ${(sl => sl.length ? `<details class="moveguide"><summary>自動で取っておいた控えから戻す（${sl.length}日分）</summary>
+        <div class="small muted">アプリを開いた日ごとに、その時点のデータを最大7日分このスマホに取っておいています。消しすぎたときなどに使えます（スマホをなくしたときは使えないので、書き出しもしておいてください）。</div>
+        <div class="list">${sl.map((x, i) => `<button type="button" class="li evbtn" data-act="snapRestore" data-i="${i}"><span class="lm"><b>${md(x.at)}（${DOW[new Date(Date.parse(x.at + "T00:00:00Z")).getUTCDay()]}）に開いたとき</b><span>シフト${Object.keys(x.data.shifts || {}).length}件・予定と出費${Object.keys(x.data.events || {}).length}件</span></span><span class="chev" aria-hidden="true">›</span></button>`).join("")}</div></details>` : "")(snapList())}
       <details class="moveguide" id="moveGuide" ${S.justExported ? "open" : ""}><summary>${S.justExported ? "書き出しました。機種変更のときはこの手順で引き継げます" : "機種変更のときの引き継ぎ方"}</summary>
         <ol class="steps">
-          <li><b>古いスマホで「書き出す」</b>を押す。<span class="small muted">「shipoke-backup-日付.json」というファイルができます（iPhoneはファイルアプリの「ダウンロード」、Androidは「ダウンロード」フォルダ）。</span></li>
+          <li><b>古いスマホで「書き出す」</b>を押す。<span class="small muted">スマホでは共有メニューが開くので、「"ファイル"に保存」（iCloud Drive）、Googleドライブ、LINEのKeepメモなど、なくならない場所を選びます。「shipoke-backup-日付.json」というファイルです。</span></li>
           <li><b>そのファイルを新しいスマホに送る。</b><span class="small muted">LINEのKeepメモ、Googleドライブ、AirDrop、自分宛てのメールなど。</span></li>
           <li><b>新しいスマホでシフポケを開き、最初の画面の「バックアップから戻す」</b>でファイルを選ぶ。<span class="small muted">設定 → その他 →「読み込む」からでも戻せます。</span></li>
         </ol>
@@ -3974,13 +3987,22 @@ document.addEventListener("click", e => {
   }
   else if (act === "tutorial"){ S.tab = "home"; [S.y, S.m] = refreshToday(); S.tut = 0; render(); }
   else if (act === "exportData"){
-    const blob = new Blob([JSON.stringify({app: "shipoke", v: 1, at: todayYmd, settings: S.settings, shifts: S.shifts, events: S.events, income: S.income, ach: S.ach}, null, 1)], {type: "application/json"});
-    const a2 = document.createElement("a"); a2.href = URL.createObjectURL(blob); a2.download = `shipoke-backup-${todayYmd}.json`;
-    document.body.appendChild(a2); a2.click(); setTimeout(() => { URL.revokeObjectURL(a2.href); a2.remove(); }, 1000);
-    S.settings.lastBackup = todayYmd; S.settings.backupSnooze = ""; persist();
-    S.justExported = true; S.tab = "settings"; S.setTab = "other"; render();
-    setTimeout(() => { const g = document.getElementById("moveGuide"); if (g) g.scrollIntoView({block: "start"}); }, 30);
-    toast("バックアップを書き出しました");
+    const json = JSON.stringify({app: "shipoke", v: 1, at: todayYmd, settings: S.settings, shifts: S.shifts, events: S.events, income: S.income, ach: S.ach}, null, 1), fname = `shipoke-backup-${todayYmd}.json`;
+    const done = () => {
+      S.settings.lastBackup = todayYmd; S.settings.backupSnooze = ""; persist();
+      S.justExported = true; S.tab = "settings"; S.setTab = "other"; render();
+      setTimeout(() => { const g = document.getElementById("moveGuide"); if (g) g.scrollIntoView({block: "start"}); }, 30);
+      toast("バックアップを書き出しました");
+    };
+    const download = () => { const blob = new Blob([json], {type: "application/json"}), a2 = document.createElement("a"); a2.href = URL.createObjectURL(blob); a2.download = fname;
+      document.body.appendChild(a2); a2.click(); setTimeout(() => { URL.revokeObjectURL(a2.href); a2.remove(); }, 1000); done(); };
+    // phones: the share sheet saves straight to ファイル / iCloud Drive / Googleドライブ / LINE; elsewhere a plain download
+    let file = null; try { file = new File([json], fname, {type: "application/json"}); } catch(_){}
+    if (file && navigator.canShare && /iPhone|iPad|iPod|Android/.test(navigator.userAgent) && navigator.canShare({files: [file]})){
+      navigator.share({files: [file], title: "シフポケのバックアップ"}).then(done, err => { if (!err || err.name !== "AbortError") download(); });
+      return;
+    }
+    download();
   }
   else if (act === "rwEdit"){ S.rewardEdit = id; render(); setTimeout(() => { const el = document.getElementById("rw-t"); if (el) el.focus(); }, 30); }
   else if (act === "rwCancel"){ S.rewardEdit = null; render(); }
@@ -3999,6 +4021,11 @@ document.addEventListener("click", e => {
     const d = null; if (!d) return;
     S.settings = Object.assign(clone(DEFAULTS), d.settings || {}); S.shifts = d.shifts || {}; S.events = d.events || {}; S.income = d.income || {}; S.ach = d.ach || {};
     migrateWalls(); migrateRates(); migratePayKeys(); [S.y, S.m] = refreshToday(); saveLocal(); render(); toast("バックアップを読み込みました");
+  }
+  else if (act === "snapRestore"){
+    const x = snapList()[Number(a.dataset.i)]; if (!x){ toast("控えが見つかりませんでした", "warn"); return; }
+    S.importPending = {name: `${md(x.at)}の控え`, data: x.data, summary: `シフト${Object.keys(x.data.shifts || {}).length}件・予定と出費${Object.keys(x.data.events || {}).length}件`};
+    render(); setTimeout(() => { const el = document.querySelector("[data-act=importOk]"); if (el) el.scrollIntoView({block: "center"}); }, 30);
   }
   else if (act === "importNo"){ S.importPending = null; render(); }
   else if (act === "addCardRec"){ S.settings.recurring = (S.settings.recurring || []).concat([{id: "card", title: "クレジットカード引き落とし", day: 27, budget: "", holidayShift: "next"}]); putSettings("クレジットカード引き落とし（毎月27日）を追加しました。日付は変えられます"); }
@@ -4830,7 +4857,7 @@ document.addEventListener("click", e => {
   else if (a === "restart"){ if (S.confirmDel !== "restart"){ S.confirmDel = "restart"; render(); return; } S.confirmDel = null; st.onboarded = false; S.onbStep = 1; }
   else if (a === "wipe"){
     if (S.confirmDel !== "wipe"){ S.confirmDel = "wipe"; render(); return; }
-    try { localStorage.removeItem(LS); } catch(_){}
+    try { localStorage.removeItem(LS); localStorage.removeItem(SNAP); } catch(_){}
     S.confirmDel = null; S.settings = clone(DEFAULTS); S.shifts = {}; S.events = {}; S.income = {}; S.ach = {}; S.onbStep = 0;
     render(); toast("データを消しました"); return;
   }
@@ -4839,6 +4866,7 @@ document.addEventListener("click", e => {
 
 /* ---------- boot ---------- */
 loadLocal();
+try { takeSnapshot(); } catch(_){}
 [S.y, S.m] = refreshToday();
 Object.keys(S.ready).forEach(k => { S.ready[k] = true; });
 S.calState = "off";
